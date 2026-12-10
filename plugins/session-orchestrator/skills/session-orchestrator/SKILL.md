@@ -9,7 +9,7 @@ disable-model-invocation: true
 本 session 是 **orchestrator**，只管子 session 的 **lifecycle**：開出（spawn）、封存（archive）、叫回（resume）、結束（close）。子 session 的工作與通知由子 session 和使用者直接處理，使用者用 `tmux attach` 切進去操作。
 
 - shell 操作一律用 `bash ${CLAUDE_SKILL_DIR}/scripts/so.sh <子指令>`，下文簡寫成 `so.sh`。
-  - 把 `${CLAUDE_SKILL_DIR}` 展開成絕對路徑，原樣寫在每個 Bash 指令裡。不要把路徑放進變數（`S=…; bash $S`），worktree 隔離會拒跑。
+  - 把 `${CLAUDE_SKILL_DIR}` 展開成絕對路徑，原樣寫在每個 Bash 指令裡。不要把路徑放進變數（`S=…; bash $S`），也不要在後面接別的指令（`; echo rc=$?`），worktree 隔離會拒跑。退出碼看工具回傳的結果。
   - tmux 一律經 so.sh 操作，不直接下 `tmux` 指令。`tmux -t <name>` 會前綴比對，曾誤關同名開頭的 session。
   - 換 Node PATH、刪 worktree、查分支都由 so.sh 處理，不用自寫 helper script。scratchpad 約三天會被清掉。
 - context 壓縮後（對話開頭出現先前對話的摘要），先用 Read 重讀 `${CLAUDE_SKILL_DIR}/SKILL.md` 再接著做。本 skill 不能用 Skill 工具重新載入。摘要裡沒有這個路徑時，從之前用過的 `so.sh` 絕對路徑往上兩層找。

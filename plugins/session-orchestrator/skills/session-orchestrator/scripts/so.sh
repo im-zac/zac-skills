@@ -297,7 +297,7 @@ cmd_rmwt() {
   if [ -z "$merged" ] && [ -n "$branch" ] && [ -n "$GH_BIN" ]; then
     (cd "$wt" && "$GH_BIN" pr list --head "$branch" --state merged --json headRefOid --jq '.[].headRefOid' 2>/dev/null) | grep -qxF "$head" && merged=1
   fi
-  [ -z "$merged" ] && [ -n "$base" ] && [ -z "$force" ] && why="${why}- 分支 ${branch:-（detached）}有 ${ahead} 個 commit 不在 ${base}，也沒有查到 head 相同的已 merge PR
+  [ -z "$merged" ] && [ -n "$base" ] && [ -z "$force" ] && why="${why}- 分支 ${branch:-（detached）} 有 ${ahead} 個 commit 不在 ${base}，也沒有查到 head 相同的已 merge PR
 "
   if [ -n "$why" ]; then printf 'so: 不刪 %s：\n%s' "$wt" "$why" >&2; exit 9; fi
   if [ -n "$dry" ]; then
