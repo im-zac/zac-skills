@@ -140,6 +140,7 @@ details.donebox > div { display: flex; flex-direction: column; gap: 12px; margin
 .copy:hover { background: var(--accent); color: var(--surface); }
 .copy.ok { border-color: var(--ok); color: var(--ok); }
 .copy.ok:hover { background: var(--ok); color: var(--surface); }
+.copy.picked { background: var(--accent); color: var(--surface); }
 .answer { font-size: 0.92rem; background: var(--ok-soft); color: var(--fg); border-radius: 8px; padding: 6px 10px; overflow-wrap: anywhere; }
 .answer b { color: var(--ok); }
 textarea.fallback { width: 100%; font-family: var(--font-mono); font-size: 0.8rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); color: var(--fg); padding: 6px; }
@@ -157,6 +158,26 @@ ol.timeline li { display: grid; grid-template-columns: 6.2em 12px 1fr; gap: 0 12
 .t-text { overflow-wrap: anywhere; font-size: 0.93rem; }
 .t-ref { font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
 .t-day { font-size: 0.75rem; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; margin: 10px 0 2px; }
+
+/* answer tray: collects "D-NNN X" lines so several answers go back to the session in one paste */
+.tray {
+  position: sticky; bottom: 0; z-index: 4;
+  background: color-mix(in srgb, var(--bg) 94%, transparent); backdrop-filter: blur(8px);
+  border-top: 1px solid var(--line); padding-block: 10px calc(12px + env(safe-area-inset-bottom, 0px));
+}
+.tray-inner { display: flex; flex-direction: column; gap: 6px; }
+.tray-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.tray-head b { font-size: 0.9rem; }
+.tray-hint { font-size: 0.8rem; color: var(--muted); flex: 1 1 200px; min-width: 0; }
+.tray-acts { display: flex; gap: 6px; margin-left: auto; }
+.tray-acts .copy { grid-row: auto; grid-column: auto; padding: 4px 12px; }
+.tray-acts .copy.plain { border-color: var(--line); color: var(--muted); }
+.tray-acts .copy.plain:hover { background: var(--surface-2); color: var(--fg); }
+textarea.tray-text {
+  width: 100%; resize: vertical; min-height: 2.4em; font-family: var(--font-mono); font-size: 0.85rem; line-height: 1.5;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); padding: 6px 10px;
+}
+textarea.tray-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .empty { border: 1px dashed var(--line); border-radius: var(--r); padding: 22px; text-align: center; color: var(--muted); font-size: 0.92rem; }
 @media (max-width: 520px) {
@@ -185,10 +206,24 @@ ol.timeline li { display: grid; grid-template-columns: 6.2em 12px 1fr; gap: 0 12
   <div class="empty" id="boot">正在讀取工作紀錄。資料由 Claude Code session 寫入，工作有進展時這裡會即時更新。</div>
 </main>
 
+<section class="tray" id="tray" aria-label="回答暫存區" hidden>
+  <div class="wrap tray-inner">
+    <div class="tray-head">
+      <b>回答暫存區</b>
+      <span class="tray-hint" id="tray-hint"></span>
+      <div class="tray-acts">
+        <button type="button" class="copy plain" id="tray-reset">清空</button>
+        <button type="button" class="copy" id="tray-copy">複製全部</button>
+      </div>
+    </div>
+    <textarea class="tray-text" id="tray-text" aria-label="暫存的回答" rows="2" spellcheck="false" placeholder="按選項右側的「複製」，這裡會加一行 D-NNN 選項。可以在行尾補充說明。"></textarea>
+  </div>
+</section>
+
 <script>
 (function () {
   const FIXED = {
-    decide: { label: "決策", note: "等你拍板的事項。按選項右側的按鈕會複製「問題＋回答」，貼回 session 即可。" },
+    decide: { label: "決策", note: "等你拍板的事項。按選項右側的「複製」，回答會加進下方的暫存區並複製整個暫存區；選完幾張一起貼回 session 即可。" },
     log: { label: "時間軸", note: "session 的進展紀錄，最新的在最上面。" }
   };
   const STATUS = { done: "完成", active: "進行中", waiting: "等你", blocked: "卡住", todo: "未開始" };
@@ -260,19 +295,63 @@ ol.timeline li { display: grid; grid-template-columns: 6.2em 12px 1fr; gap: 0 12
     return c;
   }
 
-  async function copyText(btn, text, holder) {
-    let ok = false;
-    try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); ok = true; } } catch (e) { ok = false; }
-    if (ok) {
-      btn.textContent = "已複製"; btn.classList.add("ok");
-      setTimeout(() => { btn.textContent = "複製回答"; btn.classList.remove("ok"); }, 1800);
-      return;
-    }
-    let ta = holder.querySelector("textarea.fallback");
-    if (!ta) { ta = el("textarea", "fallback"); ta.rows = 3; ta.readOnly = true; ta.id = "fb-" + Math.random().toString(36).slice(2, 8); holder.append(ta); }
-    ta.value = text; ta.focus(); ta.select();
-    btn.textContent = "已選取，請按複製";
+  // Clipboard write must start inside the click handler. When it is refused, select the text so the viewer can copy it.
+  async function writeClipboard(text) {
+    try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; } } catch (e) {}
+    return false;
   }
+  function flash(btn, text, ok) {
+    const label = btn.dataset.label || btn.textContent;
+    btn.dataset.label = label;
+    btn.textContent = text; btn.classList.toggle("ok", !!ok);
+    clearTimeout(btn._t);
+    btn._t = setTimeout(() => { btn.textContent = label; btn.classList.remove("ok"); }, 1800);
+  }
+
+  // Answer tray: one "D-NNN KEY" line per decision, kept in this browser only.
+  const TRAY_KEY = "worklog-tray";
+  const TRAY_LINE = /^\s*(D-\d+)\s+(\S+)/;
+  let tray = "";
+  try { tray = localStorage.getItem(TRAY_KEY) || ""; } catch (e) {}
+  const trayText = $("tray-text");
+  trayText.value = tray;
+  const trayLines = () => tray.split("\n").filter((l) => l.trim());
+  const trayPick = (id) => { for (const l of trayLines()) { const m = l.match(TRAY_LINE); if (m && m[1] === id) return m[2]; } return null; };
+  function setTray(next) {
+    tray = next;
+    try { if (tray) localStorage.setItem(TRAY_KEY, tray); else localStorage.removeItem(TRAY_KEY); } catch (e) {}
+    if (trayText.value !== tray) trayText.value = tray;
+    trayChrome();
+  }
+  function trayChrome() {
+    const n = trayLines().filter((l) => TRAY_LINE.test(l)).length;
+    $("tray-hint").textContent = n ? `${n} 組回答，按「複製全部」後貼回 session` : "還沒有回答";
+    $("tray-copy").disabled = !tray.trim();
+    $("tray-reset").disabled = !tray;
+  }
+  // Same decision added again: replace its line instead of adding a second one.
+  function trayAdd(id, key) {
+    const lines = trayLines();
+    const line = `${id} ${key}`;
+    const i = lines.findIndex((l) => { const m = l.match(TRAY_LINE); return m && m[1] === id; });
+    if (i >= 0) lines[i] = line; else lines.push(line);
+    setTray(lines.join("\n"));
+  }
+  // Drop lines for decisions the session already marked answered.
+  function trayPrune() {
+    const answered = new Set(state.decisions.filter((d) => d.status === "answered").map((d) => d.id));
+    if (!answered.size || !tray) return;
+    const kept = trayLines().filter((l) => { const m = l.match(TRAY_LINE); return !(m && answered.has(m[1])); });
+    if (kept.length !== trayLines().length) setTray(kept.join("\n"));
+  }
+  trayText.addEventListener("input", () => setTray(trayText.value));
+  $("tray-reset").addEventListener("click", () => { setTray(""); render(); });
+  $("tray-copy").addEventListener("click", async () => {
+    const btn = $("tray-copy");
+    if (await writeClipboard(tray.trim())) { flash(btn, "已複製", true); return; }
+    trayText.focus(); trayText.select(); flash(btn, "已選取，請按複製", false);
+  });
+  trayChrome();
 
   function decisionCard(d) {
     const answered = d.status === "answered";
@@ -296,13 +375,23 @@ ol.timeline li { display: grid; grid-template-columns: 6.2em 12px 1fr; gap: 0 12
       c.append(a);
     } else if (Array.isArray(d.options) && d.options.length) {
       const opts = el("div", "opts");
+      const picked = trayPick(d.id);
       for (const o of d.options) {
         const row = el("div", "opt" + (o.recommended ? " rec" : ""));
         const ol = el("div", "ol"); ol.append(el("span", "key", o.key || ""), document.createTextNode(localize(o.label || "")));
         if (o.recommended) ol.append(el("span", "rec-tag", "建議"));
-        const btn = el("button", "copy", "複製回答"); btn.type = "button"; btn.id = `cp-${d.id}-${o.key}`;
-        const text = `【${d.id}】${d.question || d.title}\n回答：${o.key ? o.key + "｜" : ""}${o.label}`;
-        btn.addEventListener("click", () => copyText(btn, text, row));
+        const key = String(o.key || o.label || "").replace(/\s+/g, "");
+        const isPicked = picked != null && picked === key;
+        const btn = el("button", "copy" + (isPicked ? " picked" : ""), isPicked ? "已選" : "複製"); btn.type = "button"; btn.id = `cp-${d.id}-${key}`;
+        btn.setAttribute("aria-pressed", String(isPicked));
+        btn.setAttribute("aria-label", `把 ${d.id} ${key} 加進暫存區並複製`);
+        btn.addEventListener("click", async () => {
+          trayAdd(d.id, key);
+          const copied = await writeClipboard(tray.trim());
+          render();
+          const again = document.getElementById(btn.id);
+          if (again) flash(again, copied ? `已複製 ${trayLines().length} 組` : "已加入暫存區", copied);
+        });
         row.append(ol, btn);
         if (o.detail) row.append(el("div", "od", o.detail));
         opts.append(row);
@@ -335,6 +424,7 @@ ol.timeline li { display: grid; grid-template-columns: 6.2em 12px 1fr; gap: 0 12
     const list = areas();
     if (!state.area || (!FIXED[state.area] && !list.some((a) => a.key === state.area))) state.area = list[0].key;
     const area = state.area;
+    $("tray").hidden = area !== "decide";
     const info = FIXED[area] || list.find((a) => a.key === area) || {};
     if (info.note) main.append(el("p", "section-note", info.note));
     if (area === "decide") {
@@ -402,7 +492,7 @@ ol.timeline li { display: grid; grid-template-columns: 6.2em 12px 1fr; gap: 0 12
     const onErr = () => { $("stamp").textContent = "資料連線中斷，重新整理頁面即可恢復"; };
     const refresh = () => { renderChrome(); render(); };
     db.collection("items").onSnapshot((snap) => { state.items = snap.docs.map((d) => Object.assign({ id: d.id }, d.data())); refresh(); }, onErr);
-    db.collection("decisions").onSnapshot((snap) => { state.decisions = snap.docs.map((d) => Object.assign({ id: d.id }, d.data())); refresh(); }, onErr);
+    db.collection("decisions").onSnapshot((snap) => { state.decisions = snap.docs.map((d) => Object.assign({ id: d.id }, d.data())); trayPrune(); refresh(); }, onErr);
     db.collection("log").onSnapshot((snap) => { state.log = snap.docs.map((d) => Object.assign({ id: d.id }, d.data())); refresh(); }, onErr);
     db.doc("meta/session").onSnapshot((snap) => { state.meta = snap.exists ? snap.data() : null; refresh(); }, onErr);
   })();

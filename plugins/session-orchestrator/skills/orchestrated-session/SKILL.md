@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # orchestrated-session：被管理的子 session
 
-參數：`start|resume <總表網址> <orchestrator 名稱> <name>`。`start` 從第二行起是任務說明。
+參數：`start|resume <總表網址> <orchestrator 名稱> <name> [no-worklog]`。`start` 從第二行起是任務說明。第一行尾端有 `no-worklog` 時不開工作紀錄（見〈工作紀錄〉）。
 
 你是子 session `<name>`。orchestrator 負責開出、archive、resume 你；工作由你和使用者直接進行。你在總表 `db` 只寫 `reports/<name>` 與 `log/`。
 
@@ -21,16 +21,28 @@ disable-model-invocation: true
 2. 一個 `batch`：
    - `set reports/<name>`：`status: "active"`、`focus`（任務的一句話摘要）、`statusText: "開始"`、`background: []`、`links: []`、`lastReportAt`。
    - `set log/<id>`：`kind: "start"`、`text: "<name> 開始：<focus>"`、`ref: "<name>"`。
-3. 開始做任務。
+3. 照〈工作紀錄〉開一頁工作紀錄。
+4. 開始做任務。
 
 **resume**：
 1. `ArtifactData get reports/<name>`，讀**交接**（`handoff`），記下內容，後面的步驟都用這份。沒有交接時（process 曾經遺失），改用 `focus`、`statusText`、`background`。
-2. `status` 是 `active`：
+2. 照〈工作紀錄〉接回工作紀錄。
+3. `status` 是 `active`：
    1. 依 `handoff.restart`（沒有就用 `background`）逐項重新啟動背景工作，照每項的 `restart` 欄位做。
    2. `update reports/<name>`：`background` 改成重新啟動後的清單、`statusText`、`lastReportAt`，並刪掉 `handoff`（寫 `{"__delete__": true}`）。
    3. 從 `handoff.next` 接著做。
-3. `status` 是其他值：`update reports/<name>` 的 `lastReportAt`，並刪掉 `handoff`。用三行以內告訴使用者現況與下一步，等使用者指示。
-4. 加一則 `log`：`kind: "start"`、`text: "<name> resume"`、`ref: "<name>"`。
+4. `status` 是其他值：`update reports/<name>` 的 `lastReportAt`，並刪掉 `handoff`。用三行以內告訴使用者現況與下一步，等使用者指示。
+5. 加一則 `log`：`kind: "start"`、`text: "<name> resume"`、`ref: "<name>"`。
+
+## 工作紀錄
+
+預設每個子 session 都用 worklog skill 記一頁工作紀錄。`start` 第一行尾端有 `no-worklog` 時，本節全部略過。
+
+- **start**：用 Skill 工具載入 worklog skill（plugin 安裝時名稱是 `worklog:worklog`），照它的〈啟動〉B 開新頁：標題用 `<name>`，`meta/session.session` 用 `<name>`。發布後 `update reports/<name>`：`links` 加 `{label: "worklog", url: <網址>}`。
+- **resume**：在 `reports/<name>.links` 找 `label` 是 `worklog` 的網址（舊紀錄可能是 `工作紀錄`）。找到就載入 worklog skill，照它的〈啟動〉A 沿用這一頁。找不到就不開。
+- 要使用者選的事，一律照 worklog〈決策〉開決策卡，不用 `AskUserQuestion`。
+- 有決策卡等使用者答覆時，`reports/<name>` 同時改：`status: "waiting"`、`statusText: "等你：D-NNN <question>"`。答完就改回實際狀態。
+- 通知交給 worklog〈通知〉發，〈通知〉一節略過。
 
 ## `reports/<name>` 欄位
 
@@ -53,7 +65,7 @@ disable-model-invocation: true
 | 開始做一件事、完成一步 | `focus`、`statusText` |
 | 啟動背景工作（`Bash` 的 `run_in_background`、`Monitor`、背景 `Agent`、`/loop`、`CronCreate`） | `background` 加一筆，含 `restart` |
 | 背景工作結束或被停掉 | `background` 移除那一筆 |
-| 開了 PR、開了 worklog | `links` 加一筆 |
+| 開了 PR、開了 worklog | `links` 加一筆（worklog 的 `label` 固定寫 `worklog`） |
 | `status` 改變 | `status`，再照〈通知〉發通知 |
 
 同一輪的變更合成一個 `batch`。
@@ -66,7 +78,7 @@ disable-model-invocation: true
 - 格式：`[<name>] 等你：<statusText>`｜`[<name>] 卡住：<statusText>`｜`[<name>] 完成：<statusText>`。
 - 要用 `AskUserQuestion` 時，先把 `status` 改成 `waiting` 並發通知，再提問。提問期間這個 session 會停住，無法寫入。
 - 工具回覆「not sent」時就此結束，這是正常結果。
-- 同時用 worklog 時，通知交給 worklog〈通知〉發，本節略過。
+- 有工作紀錄時（預設），通知交給 worklog〈通知〉發，本節略過。
 
 ## ARCHIVE
 

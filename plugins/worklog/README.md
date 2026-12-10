@@ -42,6 +42,9 @@ Claude Code skill。把一個 session 的工作、進度、決策記在一個隨
 | `.claude-plugin/` | plugin 的描述檔 |
 | `skills/worklog/SKILL.md` | skill 本體：啟動流程、資料格式、決策卡、通知規則、寫入方式 |
 | `skills/worklog/page/worklog.html` | artifact 頁面範本，`{{TITLE}}` 會在啟動時換成標題 |
+| `tests/preview/` | 頁面的本機預覽與自動檢查：`bash tests/preview/make-preview.sh /tmp/preview.html`，用瀏覽器開，標題顯示 `PASS n` 或 `FAIL n` |
+
+決策分頁下方有回答暫存區：按選項的「複製」會把 `D-NNN <key>` 加進暫存區並複製整個暫存區，可以選完幾張決策卡再一次貼回 session。暫存區只存在這個瀏覽器（`localStorage`），session 把那張卡標成已決定後，那一行會自動移掉。
 
 資料格式（`meta/session`、`items/<id>`、`log/<id>`、`decisions/D-NNN`）見 `skills/worklog/SKILL.md` 的〈資料〉。
 

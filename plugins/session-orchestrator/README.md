@@ -4,6 +4,7 @@ Claude Code plugin。用一個 orchestrator session 在 tmux 裡開出、封存�
 
 - 開出：對 orchestrator 說「開一個 session 處理 …」，它會用 `claude -w` 在新的 tmux session 裡開一個子 session，並把任務交給它。
 - 總表：每個子 session 自己把狀態、背景工作（Monitor、背景 shell、subagent）、PR 連結寫進總表的 `db`。需要你決定、卡住或完成時，子 session 會用 `PushNotification` 通知你。
+- 工作紀錄：每個子 session 預設用 [`worklog`](../worklog/) 開一頁工作紀錄，要你選的事都開成決策卡；總表的 session 卡片會連到那一頁。開 session 時說「不要 worklog」就不開。
 - 重開機：說「archive all」，每個子 session 會寫交接、停掉背景工作，orchestrator 再結束它們。開機後說「resume all」，orchestrator 用 `claude -r` 把它們叫回來，子 session 照交接重啟背景工作並接著做。
 
 只管理由 orchestrator 開出的 session。工作本身由你在 tmux 裡切進子 session 操作。
@@ -13,6 +14,7 @@ Claude Code plugin。用一個 orchestrator session 在 tmux 裡開出、封存�
 - macOS（`so.sh` 相容內建的 bash 3.2）、tmux、jq、git。
 - 支援 Artifact 發布與 `db` capability 的 Claude Code 帳號。檢視總表的人需要登入 claude.ai。
 - 要開子 session 的 git repo 已在 Claude Code 接受過資料夾信任：在該 repo 執行一次 `claude` 並接受即可。
+- 已安裝 `worklog` plugin（同一個 marketplace）：`/plugin install worklog@zac-skills`。子 session 預設用它開工作紀錄。
 
 `Artifact`、`ArtifactData`、`SendMessage`、`PushNotification` 都是 Claude Code 內建工具，不用另外安裝。是否可用取決於帳號的功能開關。
 

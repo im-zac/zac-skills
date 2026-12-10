@@ -46,15 +46,19 @@ description: 工作紀錄（worklog）artifact 頁：使用者要把這個 sessi
 
 回覆裡出現「要不要／選哪個」（包括順口問「要另外開票嗎？」），**同一輪**就開一張決策卡：
 
-- 欄位：`status: "open"`、`title`、`question`、`context`、`analysis`、`recommendation`、`refs`（字串或 `{label, url}`）、`options: [{key, label, detail, recommended}]`（最多 2 個，標一個 `recommended`）、`updatedAt`。
+- 欄位：`status: "open"`、`title`、`question`、`context`、`analysis`、`recommendation`、`refs`（字串或 `{label, url}`）、`options: [{key, label, detail, recommended}]`（最多 2 個，標一個 `recommended`；`key` 用 `A`、`B`）、`updatedAt`。
 - 編號：`list decisions` 取最大號 +1。
 - 開卡後依〈通知〉發通知。
-- 回覆裡附 D 編號、兩個選項、建議哪個，請使用者在頁面按複製鍵貼回。複製鍵產生：
+- 回覆裡附 D 編號、兩個選項、建議哪個，請使用者在頁面按「複製」貼回。頁面的「複製」把 `D-NNN <key>` 加進回答暫存區，並複製整個暫存區，一行一組：
   ```
-  【D-NNN】<question>
-  回答：<key>｜<label>
+  D-012 B
+  D-013 A，但先別合併
   ```
-- 使用者貼回後：`status: "answered"`，`answer` 寫完整結論（頁面只顯示 `answer`），加一則 `log kind:decision`，然後照答案執行。
+- 解析使用者貼回的文字：
+  - 每個 `D-NNN <key>` 是一組回答，一次可能有好幾組。行尾的其他文字是使用者對那一組的補充，寫進 `answer`。
+  - 舊格式 `【D-NNN】<question>` 加一行 `回答：<key>｜<label>` 也照收。
+  - D 編號不存在、已經 `answered`、或 `key` 不在 `options` 裡：那一組不執行，回覆裡列出來請使用者確認。
+- 使用者貼回後，每一組：`status: "answered"`，`answer` 寫完整結論（頁面只顯示 `answer`），加一則 `log kind:decision`。同一次貼回的全部寫進一個 `batch`，然後照答案執行。
 
 ## 何時寫入
 

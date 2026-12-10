@@ -57,7 +57,9 @@ disable-model-invocation: true
    <子 skill 指令> start <總表網址> session-orchestrator <name>
    <任務說明>
    ```
-   任務說明要讓子 session 不必回頭問就能開工：使用者的原話、相關票號與連結、完成條件。只寫使用者給的與查得到的事實。
+   - 任務說明要讓子 session 不必回頭問就能開工：使用者的原話、相關票號與連結、完成條件。只寫使用者給的與查得到的事實。
+   - 子 session 預設會開 worklog、要使用者選的事開決策卡，任務說明不用再寫這些。
+   - 使用者說不要 worklog 時，第一行尾端加 ` no-worklog`。
 6. 執行 `so.sh spawn <name> <repo> <scratchpad>/spawn-<name>.txt <model> <effort>`。
 
    | 退出碼 | 意思 | 處理 |
