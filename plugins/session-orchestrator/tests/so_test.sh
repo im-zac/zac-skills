@@ -215,6 +215,9 @@ WT5=$(cd "$REPO/.claude/worktrees/so-t-w5" && pwd -P)
 jq -n --argjson pid $$ --arg ps "$ps_start" --arg cwd "$WT5" '{pid: $pid, procStart: $ps, sessionId: "w5-id", name: "so-t-w5", cwd: $cwd}' > "$SO_SESSIONS_DIR/3.json"
 t "有活著的 session 在裡面時回 9" code 9 "$SO" rmwt "$WT5"
 t "有活著的 session 時 --force 也回 9" code 9 "$SO" rmwt "$WT5" --force
+jq -n --argjson pid $$ --arg ps "$ps_start" --arg cwd "$WT5/sub" '{pid: $pid, procStart: $ps, sessionId: "w5-sub", name: "so-t-w5s", cwd: $cwd}' > "$SO_SESSIONS_DIR/3.json"
+t "活著的 session 在 worktree 的子目錄時也回 9" code 9 "$SO" rmwt "$WT5"
+rm -f "$SO_SESSIONS_DIR/3.json"
 rm -f "$SO_SESSIONS_DIR/3.json"
 t "不在 .claude/worktrees 底下時回 1" code 1 "$SO" rmwt "$PLAIN"
 t "目錄不存在時回 5" code 5 "$SO" rmwt "$REPO/.claude/worktrees/nope"

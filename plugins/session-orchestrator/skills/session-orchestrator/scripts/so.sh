@@ -261,7 +261,7 @@ base_ref() {
 # 條件都成立才刪：沒有活著的 session 在裡面、沒有未 commit 或未追蹤的檔案、分支已合進預設分支（含 squash merge 的 PR）。
 # --force：使用者確認過才用。只檢查有沒有活著的 session，連同未 commit 的檔案一起刪；分支仍然只在已 merge 時刪。
 cmd_rmwt() {
-  local wt="" dry="" force="" a root why="" n branch="" head base="" ahead=0 merged="" bd=false
+  local wt="" dry="" force="" a f root why="" n branch="" head base="" ahead=0 merged="" bd=false
   for a in "$@"; do
     case "$a" in
       --dry-run) dry=1 ;;
@@ -275,7 +275,11 @@ cmd_rmwt() {
   case "$wt" in */.claude/worktrees/*) ;; *) die 1 "不在 <repo>/.claude/worktrees/ 底下：$wt" ;; esac
   root="${wt%%/.claude/worktrees/*}"
   git -C "$root" worktree list --porcelain 2>/dev/null | grep -qxF "worktree $wt" || die 1 "不是 ${root} 的 worktree：$wt"
-  n=$(live_entries cwd "$wt" | grep -c .)
+  n=0
+  for f in "$SESSIONS_DIR"/*.json; do
+    [ -e "$f" ] || continue
+    case "$(jq -r '.cwd // empty' "$f" 2>/dev/null)" in "$wt"|"$wt"/*) is_live "$f" && n=$((n + 1)) ;; esac
+  done
   [ "$n" -gt 0 ] && why="${why}- 有 ${n} 個活著的 session 在裡面
 "
   n=$(git -C "$wt" status --porcelain | grep -c .)

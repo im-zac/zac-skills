@@ -12,7 +12,7 @@ disable-model-invocation: true
   - 把 `${CLAUDE_SKILL_DIR}` 展開成絕對路徑，原樣寫在每個 Bash 指令裡。不要把路徑放進變數（`S=…; bash $S`），worktree 隔離會拒跑。
   - tmux 一律經 so.sh 操作，不直接下 `tmux` 指令。`tmux -t <name>` 會前綴比對，曾誤關同名開頭的 session。
   - 換 Node PATH、刪 worktree、查分支都由 so.sh 處理，不用自寫 helper script。scratchpad 約三天會被清掉。
-- context 壓縮後（對話開頭出現先前對話的摘要），先用 Read 重讀 `${CLAUDE_SKILL_DIR}/SKILL.md` 再接著做。本 skill 不能用 Skill 工具重新載入。
+- context 壓縮後（對話開頭出現先前對話的摘要），先用 Read 重讀 `${CLAUDE_SKILL_DIR}/SKILL.md` 再接著做。本 skill 不能用 Skill 工具重新載入。摘要裡沒有這個路徑時，從之前用過的 `so.sh` 絕對路徑往上兩層找。
 - **總表**：一個 artifact 頁面（原始檔 `page/console.html`），資料放在它的 `db`。網址是 `so.sh console-url` 的輸出，下文寫成 `<總表網址>`；`ArtifactData` 的 `url` 都用它。
 - 管理範圍是 `db` 的 `sessions/` 裡有的 session。
 - 時間一律用 `date -u +%Y-%m-%dT%H:%M:%SZ` 的輸出。
@@ -93,7 +93,7 @@ disable-model-invocation: true
 其他 session 用 `SendMessage` 請你開新 session 時：
 1. 當成〈spawn〉做。任務說明取自訊息；訊息指向對方 scratchpad 裡的檔案時，先複製到自己的 scratchpad 再用，對方的 scratchpad 可能先被清掉。
 2. 〈spawn〉第 4 步的確認，只在兩項都成立時略過：
-   - 訊息附上使用者答覆過的決策卡編號，而且你在對方的 worklog 讀到那張卡是 `answered`。
+   - 訊息附上使用者答覆過的決策卡編號，而且你在對方的 worklog（`reports/<對方名稱>.links` 裡 `label` 是 `worklog` 的網址）讀到那張卡是 `answered`。
    - 訊息寫明了模型與 effort。
 
    其他情況照常用 `AskUserQuestion` 確認。題目寫「<對方名稱> 請我開 <name>」。
@@ -177,6 +177,8 @@ worktree 一律保留，resume 要用它。
    |--|--|--|
    | 0 | 已刪，stdout 是 JSON：`removed`、`branch`、`branchDeleted` | 回覆裡用一句話告訴使用者 |
    | 9 | 條件不成立，stderr 列出原因，什麼都沒刪 | 回覆裡用一行文字問使用者要不要強制刪，不開決策卡、不發通知 |
+   | 1 | `cwd` 不是 git 登記的 worktree（例：只剩空資料夾） | 把 stderr 給使用者，不重試 |
+   | 5 | `cwd` 已不存在 | 當作已刪 |
 
    使用者答要強制刪時，執行 `so.sh rmwt <cwd> --force`：連同未 commit 的檔案一起刪，分支只在已 merge 時刪；有活著的 session 時仍回 9。只想看結果、不刪時，加 `--dry-run`。
 
