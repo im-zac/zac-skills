@@ -35,7 +35,7 @@
       { id: "D-001", status: "open", title: "archive 閒置的 weekly", question: "weekly 已 45 分鐘沒有回報，要 archive 嗎？",
         context: "weekly 狀態是進行中，但最後回報在 45 分鐘前。", recommendation: "先切進去看，再決定。",
         options: [{ key: "A", label: "archive", detail: "寫交接後結束 process", recommended: true }, { key: "B", label: "保留", detail: "繼續等它回報" }],
-        updatedAt: ago(5) }
+        openedAt: ago(26 * 60), updatedAt: ago(5) }
     ],
     log: [
       { id: "20261014070000-01", at: ago(120), text: "spawn tai-1302", kind: "start", ref: "tai-1302" },

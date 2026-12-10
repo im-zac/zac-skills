@@ -50,7 +50,7 @@ disable-model-invocation: true
 |--|--|
 | `status` | `active`（你在推進，含等 CI、背景工作、subagent）｜`waiting`（等使用者決定、授權、手動操作）｜`blocked`（卡在外部）｜`done` |
 | `focus` | 現在在做什麼，一句話 |
-| `statusText` | 最新進度，一句話，寫有工具輸出佐證的事 |
+| `statusText` | 最新進度，一句話，60 字以內，只寫一件事，寫有工具輸出佐證的事。網址放 `links`，不寫進來 |
 | `background` | `[{kind, label, restart}]`。`kind`：`shell`｜`monitor`｜`subagent`｜`loop`。`restart` 寫成重開後照做就能恢復的具體指示，例：`Monitor：gh pr checks 812 --watch，timeout 30 分` |
 | `links` | `[{label, url}]`，`url` 用 `https://` 開頭 |
 | `handoff` | 交接，只在 ARCHIVE 時寫：`{writtenAt, now, next, restart}`。`now` 是現況，`next` 是下一步，`restart` 格式同 `background`。交接只用一次：resume 讀完就刪掉，之後 process 遺失再 resume 時才不會照舊交接做 |
@@ -66,9 +66,11 @@ disable-model-invocation: true
 | 啟動背景工作（`Bash` 的 `run_in_background`、`Monitor`、背景 `Agent`、`/loop`、`CronCreate`） | `background` 加一筆，含 `restart` |
 | 背景工作結束或被停掉 | `background` 移除那一筆 |
 | 開了 PR、開了 worklog | `links` 加一筆（worklog 的 `label` 固定寫 `worklog`） |
-| `status` 改變 | `status`，再照〈通知〉發通知 |
+| `status` 改變 | `status`＋一則 `log`（`done` 寫 `kind: "done"`，`waiting`、`blocked` 寫 `kind: "blocker"`；`text` 同通知訊息），再照〈通知〉發通知 |
 
 同一輪的變更合成一個 `batch`。
+
+總表的 `log` 給 orchestrator 看 lifecycle，只寫這些：〈啟動〉的 start、resume，上表的 `status` 改變，〈ARCHIVE〉的交接。工作進度寫在 `statusText`；有工作紀錄時，細節寫進 worklog。
 
 ## 通知
 

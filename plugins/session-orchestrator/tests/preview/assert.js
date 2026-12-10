@@ -23,6 +23,7 @@ setTimeout(function () {
   check("已結束分頁只有 done-task", names().join(",") === "done-task");
   click("decide");
   check("決策分頁有 D-001", !!document.querySelector("#main .dec"));
+  check("決策卡顯示已等 1 天、未滿 3 天不標色", /已等 1 天/.test(document.querySelector("#main .dec").textContent) && !document.querySelector("#main .dec .waited.long"));
   click("running");
   check("沒有橫向捲動", document.documentElement.scrollWidth <= window.innerWidth);
   const fails = out.filter((l) => l.startsWith("FAIL")).length;

@@ -9,6 +9,10 @@ disable-model-invocation: true
 本 session 是 **orchestrator**，只管子 session 的 **lifecycle**：開出（spawn）、封存（archive）、叫回（resume）、結束（close）。子 session 的工作與通知由子 session 和使用者直接處理，使用者用 `tmux attach` 切進去操作。
 
 - shell 操作一律用 `bash ${CLAUDE_SKILL_DIR}/scripts/so.sh <子指令>`，下文簡寫成 `so.sh`。
+  - 把 `${CLAUDE_SKILL_DIR}` 展開成絕對路徑，原樣寫在每個 Bash 指令裡。不要把路徑放進變數（`S=…; bash $S`），worktree 隔離會拒跑。
+  - tmux 一律經 so.sh 操作，不直接下 `tmux` 指令。`tmux -t <name>` 會前綴比對，曾誤關同名開頭的 session。
+  - 換 Node PATH、刪 worktree、查分支都由 so.sh 處理，不用自寫 helper script。scratchpad 約三天會被清掉。
+- context 壓縮後（對話開頭出現先前對話的摘要），先用 Read 重讀 `${CLAUDE_SKILL_DIR}/SKILL.md` 再接著做。本 skill 不能用 Skill 工具重新載入。
 - **總表**：一個 artifact 頁面（原始檔 `page/console.html`），資料放在它的 `db`。網址是 `so.sh console-url` 的輸出，下文寫成 `<總表網址>`；`ArtifactData` 的 `url` 都用它。
 - 管理範圍是 `db` 的 `sessions/` 裡有的 session。
 - 時間一律用 `date -u +%Y-%m-%dT%H:%M:%SZ` 的輸出。
@@ -34,12 +38,19 @@ disable-model-invocation: true
 
 ### spawn
 
-1. 決定 `<name>`：使用者給的名稱，或從任務取（票號轉小寫，例：`tai-1302`）。只用小寫英數與 `-`。
+1. 決定 `<name>`：使用者給的名稱，或從任務取：票號轉小寫，再加幾個字的識別（例：`pd-42-telegram-poc`）。只用小寫英數與 `-`。
 2. 決定 `repo`，依序：
    1. 依任務內容判斷：使用者提到的 repo 名稱或路徑、票號所屬的專案。
    2. 參考 `sessions/` 裡其他 session 的 `repo`。
    3. 仍不確定就問使用者。
-3. `ArtifactData get sessions/<name>`。文件已存在就請使用者換名稱。
+
+   在主 repo 常駐的 session（例：跑 `/loop` 的定期工作）不開 worktree，第 6 步加 `--no-worktree`。
+3. `ArtifactData get sessions/<name>`。文件已存在時：
+   - 舊的 `lifecycle` 是 `closed`：把舊紀錄改名，名稱讓給新 session。
+     1. 確認 `<repo>/.claude/worktrees/<name>` 已不存在。還在就先照〈close〉第 3 步清掉。
+     2. 一個 `batch`：`sessions/<name>` 與 `reports/<name>` 各複製成 `<name>-<yyyymmdd>`（舊的關閉日），再刪掉原文件。`log` 的 `ref` 不改。
+     3. 分支 `worktree-<name>` 可能還在，新 session 會建在舊分支上。任務說明裡請它先對齊預設分支。
+   - 其他 `lifecycle`：請使用者換名稱。
 4. 依任務選模型與 effort，用一次 `AskUserQuestion` 請使用者確認，確認後才往下做：
    - 兩題：「模型」「effort」。每題 2 個選項：建議值（標 `(Recommended)`）與另一個合理的值，各附一句理由。使用者選「Other」填的值照用。
    - 依據：
@@ -60,7 +71,7 @@ disable-model-invocation: true
    - 任務說明要讓子 session 不必回頭問就能開工：使用者的原話、相關票號與連結、完成條件。只寫使用者給的與查得到的事實。
    - 子 session 預設會開 worklog、要使用者選的事開決策卡，任務說明不用再寫這些。
    - 使用者說不要 worklog 時，第一行尾端加 ` no-worklog`。
-6. 執行 `so.sh spawn <name> <repo> <scratchpad>/spawn-<name>.txt <model> <effort>`。
+6. 執行 `so.sh spawn [--no-worktree] <name> <repo> <scratchpad>/spawn-<name>.txt <model> <effort>`。`--no-worktree` 時不帶 `-w`，`cwd` 是 repo 根目錄。
 
    | 退出碼 | 意思 | 處理 |
    |--|--|--|
@@ -76,6 +87,17 @@ disable-model-invocation: true
    - `set log/<id>`：`kind: "start"`、`text: "spawn <name>"`、`ref: "<name>"`。
    - `update meta/orchestrator`：`focus`、`updatedAt`。
 8. 回覆使用者：名稱、`cwd`、模型與 effort、切換指令 `tmux attach -t <name>`。
+
+### relay：子 session 轉來的 spawn 請求
+
+其他 session 用 `SendMessage` 請你開新 session 時：
+1. 當成〈spawn〉做。任務說明取自訊息；訊息指向對方 scratchpad 裡的檔案時，先複製到自己的 scratchpad 再用，對方的 scratchpad 可能先被清掉。
+2. 〈spawn〉第 4 步的確認，只在兩項都成立時略過：
+   - 訊息附上使用者答覆過的決策卡編號，而且你在對方的 worklog 讀到那張卡是 `answered`。
+   - 訊息寫明了模型與 effort。
+
+   其他情況照常用 `AskUserQuestion` 確認。題目寫「<對方名稱> 請我開 <name>」。
+3. spawn 完成後，用 `SendMessage` 回覆對方：`to` 用訊息的 `from`，內容寫名稱與 `tmux attach -t <name>`。
 
 ### archive
 
@@ -134,6 +156,9 @@ worktree 一律保留，resume 要用它。
 1. `ArtifactData list sessions` 與 `list reports`。
 2. 對每個 `lifecycle` 是 `running` 的 session 執行 `so.sh alive <sessionId>`。回 `dead` 的改成 `lost`（一個 `batch`：`sessions/<name>`＋`log kind: "blocker"`）。
 3. 在終端機印一張表：名稱｜lifecycle｜status｜focus｜最後回報（相對時間）。
+4. 表下面另列兩組，沒有就不列：
+   - **可以 close**：`lifecycle` 是 `running`，`reports.status` 是 `done`。
+   - **等你超過 3 天**：`reports.status` 是 `waiting`，`lastReportAt` 早於 3 天前。附上 `statusText`。
 
 存活只在這裡、以及 archive 第 2 步檢查。
 
@@ -141,9 +166,19 @@ worktree 一律保留，resume 要用它。
 
 1. `lifecycle` 是 `running` 時，先做〈archive〉。
 2. `update sessions/<name>`：`lifecycle: "closed"`＋一則 `log`。
-3. `cwd` 在 `<repo>/.claude/worktrees/` 底下時，問使用者要不要刪 worktree。使用者答要，才執行：
-   1. `git -C <repo> worktree unlock <cwd>`。`claude -w` 會鎖住 worktree，process 結束後鎖還在。回報 `is not locked` 時略過這一步。
-   2. `git -C <repo> worktree remove <cwd>`。git 回報有未 commit 或未追蹤的檔案時，把清單給使用者，使用者確認後才加 `--force`。
+3. `cwd` 在 `<repo>/.claude/worktrees/` 底下時，執行 `so.sh rmwt <cwd>`。它只在下列條件都成立時刪除：
+   - 沒有活著的 session 在這個 worktree 裡。
+   - 沒有未 commit 或未追蹤的檔案。
+   - 分支已合進預設分支：相對 `origin/HEAD` 沒有多出的 commit，或 `gh` 查到已 merge 的 PR，PR 的 head 就是分支目前的 commit（squash merge）。so.sh 不先 `git fetch`，遠端資料舊時會判成未 merge，不會誤刪。
+
+   成立時它解鎖（`claude -w` 留下的鎖）、刪 worktree，再刪 worktree 所在的分支（通常是 `worktree-<name>`）。
+
+   | 退出碼 | 意思 | 處理 |
+   |--|--|--|
+   | 0 | 已刪，stdout 是 JSON：`removed`、`branch`、`branchDeleted` | 回覆裡用一句話告訴使用者 |
+   | 9 | 條件不成立，stderr 列出原因，什麼都沒刪 | 回覆裡用一行文字問使用者要不要強制刪，不開決策卡、不發通知 |
+
+   使用者答要強制刪時，執行 `so.sh rmwt <cwd> --force`：連同未 commit 的檔案一起刪，分支只在已 merge 時刪；有活著的 session 時仍回 9。只想看結果、不刪時，加 `--dry-run`。
 
 ## 資料
 
@@ -164,7 +199,7 @@ worktree 一律保留，resume 要用它。
 ## 決策
 
 回覆裡出現「要不要／選哪個」時，同一輪開一張決策卡（〈spawn〉第 4 步的模型確認除外）：
-1. 欄位：`status: "open"`、`title`、`question`、`context`、`recommendation`、`refs`、`options: [{key, label, detail, recommended}]`（最多 2 個，標一個 `recommended`）、`updatedAt`。編號用 `list decisions` 取最大號 +1。
+1. 欄位：`status: "open"`、`title`、`question`、`context`、`recommendation`、`refs`、`options: [{key, label, detail, recommended}]`（最多 2 個，標一個 `recommended`）、`openedAt`（開卡時間，之後不改；頁面顯示已等多久）、`updatedAt`。編號用 `list decisions` 取最大號 +1。
 2. 寫入後發 `PushNotification`：`status: "proactive"`、`message: "【D-NNN】<question>"`。回覆「not sent」時就此結束。
 3. 回覆裡附 D 編號、兩個選項、建議哪個，請使用者在頁面按「複製回答」貼回。
 4. 使用者貼回後：`status: "answered"`、`answer` 寫完整結論，加一則 `log kind: "decision"`，然後照答案執行。
@@ -172,7 +207,7 @@ worktree 一律保留，resume 要用它。
 ## 先問使用者才做的動作
 
 - `archive all`（列清單確認一次）。
-- 刪 worktree。
+- `so.sh rmwt` 回 9 之後的強制刪 worktree（用一行文字問，不開決策卡）。
 - 關掉不在 `sessions/` 裡的 tmux session。
 
 單一 session 的 spawn、archive、resume、close 是使用者明確下的指令，直接做；spawn 只在第 4 步停下來確認模型與 effort。

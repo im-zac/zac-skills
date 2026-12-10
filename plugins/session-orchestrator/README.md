@@ -59,7 +59,9 @@ plugin 裡有兩個 skill：
 
 - `so.sh` 讀 `~/.claude/sessions/*.json` 判斷 session 是否還在，讀 `~/.claude.json` 判斷資料夾信任。這兩個是 Claude Code 沒有公開文件的內部格式，Claude Code 更新後可能失效。
 - orchestrator 與子 session 的權限模式不同時，`ARCHIVE` 訊息會被擋下等你核准。orchestrator 會提醒你去該 session 核准。
-- 子 session 用 `claude -w` 開在 `<repo>/.claude/worktrees/<名稱>`。archive 時會保留 worktree，close 時會先問你才刪。
+- 子 session 用 `claude -w` 開在 `<repo>/.claude/worktrees/<名稱>`。archive 時會保留 worktree。close 時，worktree 乾淨而且分支已 merge 就直接刪；否則用一行文字問你。
+- 在主 repo 常駐的 session（例：跑 `/loop` 的定期工作）可以不開 worktree：對 orchestrator 說「在主 repo 開」，它會用 `so.sh spawn --no-worktree`。
+- orchestrator 開著時換了 nvm 的 Node 版本，子 session 也會用新版：`so.sh` 啟動子 session 前，把 PATH 裡 nvm 的 Node 換成 nvm default（沒裝就用已安裝的最高版）。要指定版本就設 `SO_NODE_BIN=<bin 目錄>`。不想傳給子 session 的環境變數列在 `SO_UNSET_ENV`（空白分隔）。
 - 只在 macOS 上測試過。
 
 ## 內容

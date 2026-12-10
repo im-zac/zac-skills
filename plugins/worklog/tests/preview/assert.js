@@ -12,6 +12,9 @@ setTimeout(async function () {
   check("決策分頁顯示暫存區", !box.hidden);
   check("已答的決策卡沒有複製鍵", !document.getElementById("cp-D-003-A"));
   check("暫存區一開始是空的，複製全部停用", tray() === "" && document.querySelector("#tray-copy").disabled);
+  const decCard = (id) => [...document.querySelectorAll("#main .dec")].find((c) => c.querySelector(".tid").textContent === id);
+  check("有 openedAt 的卡顯示已等 5 天並標色", !!decCard("D-001") && /已等 5 天/.test(decCard("D-001").textContent) && !!decCard("D-001").querySelector(".waited.long"));
+  check("沒有 openedAt 的舊卡不顯示等待時間", !!decCard("D-002") && !decCard("D-002").querySelector(".waited"));
   await press("cp-D-001-A");
   check("按 D-001 A 加一行", tray() === "D-001 A");
   check("按過的選項標成已選", document.getElementById("cp-D-001-A").classList.contains("picked"));

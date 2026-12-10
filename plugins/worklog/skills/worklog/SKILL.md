@@ -38,7 +38,7 @@ description: 工作紀錄（worklog）artifact 頁：使用者要把這個 sessi
 - `done: "now"` 標目前這一步，任何 `status` 都可用，同時最多一項。
 - `links`、`refs` 的 `url` 用 `https://` 開頭才會變成連結。
 - id：`item` 有票號用票號（`PROJ-123`），沒有用短 slug（`dns-cleanup`）；`log` 用 `<yyyymmddHHMMSS>-<2 碼流水>`。
-- 時間欄位（`updatedAt`、`at`）用 UTC ISO，例：`2026-10-13T07:20:00Z`，值取自 `date -u +%Y-%m-%dT%H:%M:%SZ` 的輸出。頁面把這些欄位換成檢視者的本地時區顯示。
+- 時間欄位（`updatedAt`、`at`、`openedAt`）用 UTC ISO，例：`2026-10-13T07:20:00Z`，值取自 `date -u +%Y-%m-%dT%H:%M:%SZ` 的輸出。頁面把這些欄位換成檢視者的本地時區顯示。
 - 文字欄位（`focus`、`summary`、`statusText`、`tasks[].t`、`log.text`、決策卡各欄）要寫時間點時，寫完整 UTC ISO（`2026-10-14T12:35:00Z`），頁面同樣會換成本地時間。不要寫 `12:35Z`、`20:35` 或 `UTC+8`，頁面不會轉換這些寫法。
 - 文字欄位寫短句，一句一件事，只寫有工具輸出佐證的事。金鑰只寫指紋（`sha256` 前 12 碼）。
 
@@ -46,7 +46,7 @@ description: 工作紀錄（worklog）artifact 頁：使用者要把這個 sessi
 
 回覆裡出現「要不要／選哪個」（包括順口問「要另外開票嗎？」），**同一輪**就開一張決策卡：
 
-- 欄位：`status: "open"`、`title`、`question`、`context`、`analysis`、`recommendation`、`refs`（字串或 `{label, url}`）、`options: [{key, label, detail, recommended}]`（最多 2 個，標一個 `recommended`；`key` 用 `A`、`B`）、`updatedAt`。
+- 欄位：`status: "open"`、`title`、`question`、`context`、`analysis`、`recommendation`、`refs`（字串或 `{label, url}`）、`options: [{key, label, detail, recommended}]`（最多 2 個，標一個 `recommended`；`key` 用 `A`、`B`）、`openedAt`（開卡時間，之後不改；頁面顯示已等多久）、`updatedAt`。
 - 編號：`list decisions` 取最大號 +1。
 - 開卡後依〈通知〉發通知。
 - 回覆裡附 D 編號、兩個選項、建議哪個，請使用者在頁面按「複製」貼回。頁面的「複製」把 `D-NNN <key>` 加進回答暫存區，並複製整個暫存區，一行一組：

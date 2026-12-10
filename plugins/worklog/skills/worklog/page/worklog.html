@@ -122,6 +122,8 @@ details.donebox > div { display: flex; flex-direction: column; gap: 12px; margin
 .dec.answered { border-left-color: var(--ok); }
 .dec h3 { margin: 0; font-size: 1rem; text-wrap: balance; }
 .dec .q { margin: 0; font-weight: 500; }
+.dec .waited { margin: 0; font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dec .waited.long { color: var(--warn); font-weight: 600; }
 .kv { display: grid; grid-template-columns: 4.5em 1fr; gap: 4px 10px; font-size: 0.92rem; margin: 0; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
@@ -353,6 +355,14 @@ textarea.tray-text:focus-visible { outline: 2px solid var(--accent); outline-off
   });
   trayChrome();
 
+  // openedAt is optional: older cards have none and show no wait time.
+  function waited(iso) {
+    const t = iso ? new Date(iso) : null;
+    if (!t || isNaN(t)) return null;
+    const h = Math.max(0, Math.floor((Date.now() - t.getTime()) / 3600000));
+    return { text: `開卡 ${fmt(iso)} · 已等 ${h < 24 ? h + " 小時" : Math.floor(h / 24) + " 天"}`, long: h >= 72 };
+  }
+
   function decisionCard(d) {
     const answered = d.status === "answered";
     const c = el("article", "card dec" + (answered ? " answered" : ""));
@@ -360,6 +370,8 @@ textarea.tray-text:focus-visible { outline: 2px solid var(--accent); outline-off
     head.append(el("span", "tid", d.id), el("h3", "ctitle", d.title || ""), el("span", "pill " + (answered ? "done" : "waiting"), answered ? "已決定" : "待決定"));
     c.append(head);
     if (d.question) c.append(el("p", "q", d.question));
+    const w = answered ? null : waited(d.openedAt);
+    if (w) c.append(el("p", "waited" + (w.long ? " long" : ""), w.text));
     const kv = el("dl", "kv");
     if (d.context) kv.append(el("dt", "", "背景"), el("dd", "", d.context));
     if (d.analysis) kv.append(el("dt", "", "分析"), el("dd", "", d.analysis));
