@@ -134,6 +134,14 @@ t "process 還在執行時 record archive 回 7" code 7 "$SM" record archive sm-
 t "req 不符時回 11" code 11 "$SM" record archive sm-t-a --handoff "$HO" --req req-0
 echo '{"now": 1}' > "$TMP/bad.json"
 t "交接檔缺 now、next 時回 1" code 1 "$SM" record archive sm-t-a --handoff "$TMP/bad.json" --req req-1
+"$SM" resume sm-t-a >/dev/null
+t "resume 清掉沒完成的 archive-request" [ "$(st sm-t-a '.archiveRequest // "none"')" = "none" ]
+"$SM" record archive-request sm-t-a --req req-1 >/dev/null
+n=$(lines)
+t "--check 在 process 還活著時也能檢查" [ "$("$SM" record archive sm-t-a --handoff "$HO" --req req-1 --check)" = ok ]
+t "--check 交接格式錯誤時回 1" code 1 "$SM" record archive sm-t-a --handoff "$TMP/bad.json" --req req-1 --check
+t "--check 不寫事件" [ "$(lines)" = "$n" ]
+"$SM" stop sm-t-a >/dev/null
 "$SM" record archive sm-t-a --handoff "$HO" --req req-1 >/dev/null
 t "archive 後 state 是 archived" [ "$(st sm-t-a .state)" = "archived" ]
 t "交接的 worklog 寫到頂層" [ "$(st sm-t-a .worklog)" = "https://claude.ai/artifact/wl" ]
@@ -151,6 +159,8 @@ t "resume prompt 帶 worklog" [ "$(printf '%s\n' "$RP" | grep -cF 'worklog：htt
 # --- wake ---
 t "wakes 列出喚醒時間" [ "$("$SM" wakes | jq -r 'select(.name == "sm-t-a") | .at')" = "2030-01-02T03:04:05Z" ]
 t "還沒到的喚醒 due 是 false" [ "$(SM_NOW=2030-01-01T00:00:00Z "$SM" wakes | jq -r 'select(.name == "sm-t-a") | .due')" = false ]
+t "89 秒後就到的喚醒算 due" [ "$(SM_NOW=2030-01-02T03:02:36Z "$SM" wakes | jq -r 'select(.name == "sm-t-a") | .due')" = true ]
+t "90 秒後才到的喚醒不算 due" [ "$(SM_NOW=2030-01-02T03:02:35Z "$SM" wakes | jq -r 'select(.name == "sm-t-a") | .due')" = false ]
 t "過了的喚醒 due 是 true" [ "$(SM_NOW=2030-01-02T03:04:05Z "$SM" wakes | jq -r 'select(.name == "sm-t-a") | .due')" = true ]
 t "cron 是 UTC 轉成本地時區（Asia/Taipei +8）" [ "$(TZ=Asia/Taipei "$SM" wakes | jq -r 'select(.name == "sm-t-a") | .cron')" = "4 11 2 1 *" ]
 t "cron 跨日也對（America/Los_Angeles -8）" [ "$(TZ=America/Los_Angeles "$SM" wakes | jq -r 'select(.name == "sm-t-a") | .cron')" = "4 19 1 1 *" ]

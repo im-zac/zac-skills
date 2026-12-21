@@ -79,10 +79,11 @@ manager 可以隨時關掉重開：狀態都在 `sessions.jsonl`，重開後照�
 
 ### relay：其他 session 轉來的請求
 
-其他 session 用 `SendMessage` 傳來的訊息：
+其他 session 用 `SendMessage` 傳來的訊息會包在 `<cross-session-message from="…" from-name="…">` 裡。`from-name` 是對方的 session 名稱，用來確認是誰；回覆時 `to` 填 `from`。子 session 的權限模式和本 session 不同時，它傳來的 `HANDOFF`、`ARCHIVE-ME` 會在本 session 這邊被擋下等使用者核准；使用者核准後才會送到。
 
-- **請你開新 session**：當成〈new〉做。任務說明取自訊息；訊息指向對方 scratchpad 裡的檔案時，先複製到自己的 scratchpad 再用，對方的 scratchpad 可能先被清掉。第 3 步一律用 `AskUserQuestion` 確認，題目寫「<對方名稱> 請我開 <name>」。完成後用 `SendMessage` 回覆對方：`to` 用訊息的 `from`，內容寫名稱與 `tmux attach -t <name>`。
-- **第一行是 `ARCHIVE-ME <name>`**（子 session 請你 archive 它自己）：`from` 要是 `<name>`，而且 `<name>` 在 `sessions.jsonl` 裡是 running。成立時照〈archive〉做，喚醒時間用訊息裡的 `wake：<UTC ISO>`（沒有就不排）。不成立時只轉告使用者。
+
+- **請你開新 session**：當成〈new〉做。任務說明取自訊息；訊息指向對方 scratchpad 裡的檔案時，先複製到自己的 scratchpad 再用，對方的 scratchpad 可能先被清掉。第 3 步一律用 `AskUserQuestion` 確認，題目寫「<對方名稱> 請我開 <name>」。完成後用 `SendMessage` 回覆對方：`to` 填訊息的 `from`，內容寫名稱與 `tmux attach -t <name>`。
+- **第一行是 `ARCHIVE-ME <name>`**（子 session 請你 archive 它自己）：`from-name` 要是 `<name>`，而且 `<name>` 在 `sessions.jsonl` 裡是 running。成立時照〈archive〉做，喚醒時間用訊息裡的 `wake：<UTC ISO>`（沒有就不排）。不成立時只轉告使用者。
 - **第一行是 `HANDOFF`**：見〈archive〉第 5 步。
 - 其他訊息只轉告使用者，由使用者決定。
 
@@ -99,12 +100,15 @@ manager 可以隨時關掉重開：狀態都在 `sessions.jsonl`，重開後照�
    - 收到 `[Cross-session delivery notice]` 說訊息被擋下等待核准：子 session 的權限模式和本 session 不同。請使用者到該 session 核准。
 4. 告訴使用者「已請 <name> 寫交接，等它回覆」，然後**結束這一輪**。
 5. 收到第一行是 `HANDOFF <name> <req>` 的訊息時：
-   1. 確認 `from` 是 `<name>`，`<req>` 和 `sm.sh state <name>` 的 `archiveRequest.req` 相同。不符時不處理，只轉告使用者。
-   2. 用 Write 工具把第二行起的 JSON 原樣寫進 `<scratchpad>/handoff-<name>.json`。
-   3. `sm.sh stop <name>`。回 4（pid 10 秒沒結束）時告訴使用者，停在這裡。
-   4. `sm.sh record archive <name> --handoff <scratchpad>/handoff-<name>.json --req <req> [--wake <UTC ISO> --wake-reason <理由>]`。使用者有給喚醒時間時帶 `--wake`，蓋過交接裡建議的 `wake`。
-   5. 有喚醒時間時做〈排程喚醒〉。
-   6. 回覆使用者一行：已 archive、喚醒時間（本地時間；沒有就寫「要手動叫回」）。
+   1. 確認 `from-name` 是 `<name>`，`<req>` 和 `sm.sh state <name>` 的 `archiveRequest.req` 相同。不符時不處理，只轉告使用者。
+   2. 用 Write 工具把第二行起的 JSON 原樣寫進 `<scratchpad>/handoff-<name>.json`。只要 JSON 本身，不要 code fence。
+   3. **先檢查，process 還活著**：`sm.sh record archive <name> --handoff <scratchpad>/handoff-<name>.json --req <req> [--wake <UTC ISO> --wake-reason <理由>] --check`。使用者有給喚醒時間時帶 `--wake`，蓋過交接裡建議的 `wake`。
+      - 回 1（交接格式錯誤）：用 `SendMessage` 回給 `from`，第一行 `ARCHIVE <req>`，第二行寫 stderr 的錯誤，請它重送。不要 stop。
+      - 回 11（req 不符）：不處理，只轉告使用者。
+   4. `sm.sh stop <name>`。回 4（pid 10 秒沒結束）時告訴使用者，停在這裡。
+   5. 同第 3 步的指令，拿掉 `--check` 再跑一次，寫入 `archive` 事件。
+   6. 有喚醒時間時做〈排程喚醒〉。
+   7. 回覆使用者一行：已 archive、喚醒時間（本地時間；沒有就寫「要手動叫回」）。
 6. `lost` 的 session 或強制 archive：`sm.sh record archive <name> [--wake <UTC ISO>]`，不帶交接。resume 時子 session 會看到「沒有交接」。
 
 子 session 很久沒回 `HANDOFF`（使用者問起，或已過 30 分鐘）時，問使用者：A 再送一次 `ARCHIVE`（同一個 `<req>`）；B 強制 archive（`sm.sh stop <name>` 後照第 6 步）。

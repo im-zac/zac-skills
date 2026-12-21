@@ -378,20 +378,22 @@ cmd_wakes() {
     at=$(printf '%s' "$j" | jq -r '.wake.at // empty')
     [ -n "$at" ] || continue
     e=$(to_epoch "$at") || continue
-    printf '%s' "$j" | jq -c --argjson due "$([ "$e" -le "$now" ] && echo true || echo false)" --arg cron "$(cron_of "$e")" \
+    # 90 秒內就到的算 due：cron 只到分鐘，這一分鐘已經開始時一次性排程會等到明年。
+    printf '%s' "$j" | jq -c --argjson due "$([ "$((e - now))" -lt 90 ] && echo true || echo false)" --arg cron "$(cron_of "$e")" \
       '{name, at: .wake.at, reason: (.wake.reason // ""), due: $due, cron: $cron}'
   done
 }
 
 # record <event> <name> [選項]：manager 寫入 spawn、resume 以外的事件。
 #   archive-request --req <id>
-#   archive [--handoff <檔>] [--req <id>] [--wake <UTC ISO>] [--wake-reason <文字>]
+#   archive [--handoff <檔>] [--req <id>] [--wake <UTC ISO>] [--wake-reason <文字>] [--check]
+#     --check：只檢查交接與 req，不寫入、不管 process 在不在（stop 之前先跑）
 #   wake (--at <UTC ISO> [--reason <文字>] | --clear)
 #   wake-failed --reason <文字>
 #   close
 cmd_record() {
   [ $# -ge 2 ] || die 1 "用法：sm.sh record <event> <name> [選項]"
-  local ev="$1" name="$2" st lc id req="" hf="" wake="" wreason="" clear="" reason="" ho="null" worklog="" wj="null"
+  local ev="$1" name="$2" st lc id req="" hf="" wake="" wreason="" clear="" reason="" ho="null" worklog="" wj="null" check=""
   shift 2
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -403,6 +405,7 @@ cmd_record() {
         esac
         shift 2 ;;
       --clear) clear=1; shift ;;
+      --check) check=1; shift ;;
       *) die 1 "不認得的選項：$1" ;;
     esac
   done
@@ -434,6 +437,7 @@ cmd_record() {
         fi
         ho=$(printf '%s' "$ho" | jq -c 'del(.worklog, .wake)')
       fi
+      if [ -n "$check" ]; then echo "ok"; return 0; fi
       alive_id "$id" && die 7 "$name 還在執行，先 sm.sh stop $name"
       [ -n "$wake" ] && wj=$(jq -n -c --arg a "$wake" --arg r "$wreason" '{at: $a, reason: $r}')
       append "$(jq -n -c --arg n "$name" --argjson h "$ho" --argjson w "$wj" --arg wl "$worklog" \

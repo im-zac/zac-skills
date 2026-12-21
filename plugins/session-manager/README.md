@@ -4,7 +4,7 @@ Claude Code plugin。用一個 manager session 在 tmux 裡開出、封存（arc
 
 取代 [`session-orchestrator`](../session-orchestrator/)。差別：
 
-- 狀態只記在本機 `~/.claude/session-manager/sessions.jsonl`，不用 artifact，也沒有總表頁。換帳號、換 claude.ai 組織都不影響叫回。
+- 狀態只記在本機 `~/.claude/session-manager/sessions.jsonl`，不用 artifact，也沒有總表頁。叫回不再依賴 artifact 還讀不讀得到。換帳號後 `claude -r` 能不能接回舊 session 還沒實測。
 - 子 session 不回報進度。進度與決策記在各自的 [`worklog`](../worklog/)。
 - 只有 manager 寫 `sessions.jsonl`。子 session 收到 ARCHIVE 時，用 `SendMessage` 把交接回給 manager。
 - manager 可以隨時關掉重開：重開後讀 `sessions.jsonl` 就接得上，過期的喚醒會在啟動時補叫回。
