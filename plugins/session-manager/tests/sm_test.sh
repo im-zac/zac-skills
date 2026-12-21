@@ -214,6 +214,34 @@ t "import 進來的是 archived" [ "$(st sm-t-old2 .state)" = "archived" ]
 t "import 進來的交接可以 resume" [ "$("$SM" resume sm-t-old --prompt-only | grep -c '現況：n')" = 1 ]
 t "同名再 import 回 10" code 10 "$SM" import "$IMP"
 
+# --- convert-orchestrator：舊總表匯出轉 import 檔 ---
+OS="$TMP/old-sessions.txt"; OR="$TMP/old-reports.txt"
+cat > "$OS" <<'EOF2'
+{"notice":"n","id":"sm-t-fresh","data":{"sessionId":"f-id","cwd":"/tmp","repo":"/tmp","model":"opus","effort":"high","lifecycle":"archived","archiveRequestedAt":"2026-12-01T00:00:00Z","archivedAt":"2026-12-01T00:01:00Z"},"version":3}
+{"notice":"n","id":"sm-t-stale","data":{"sessionId":"s-id","cwd":"/tmp","lifecycle":"archived","archiveRequestedAt":"2026-12-02T00:00:00Z","archivedAt":"2026-12-02T00:01:00Z"},"version":3}
+{"notice":"n","id":"sm-t-none","data":{"sessionId":"n-id","cwd":"/tmp","lifecycle":"lost","spawnedAt":"2026-12-03T00:00:00Z"},"version":3}
+{"notice":"n","id":"sm-t-run","data":{"sessionId":"r-id","cwd":"/tmp","lifecycle":"running"},"version":3}
+{"notice":"n","id":"sm-t-closed","data":{"sessionId":"c-id","cwd":"/tmp","lifecycle":"closed"},"version":3}
+EOF2
+cat > "$OR" <<'EOF2'
+{"notice":"n","id":"sm-t-fresh","data":{"status":"active","handoff":{"writtenAt":"2026-12-01T00:00:30Z","now":"在跑 CI","next":"merge","restart":[{"kind":"monitor","label":"CI","restart":"Monitor：gh pr checks 1"}]},"links":[{"label":"PR","url":"https://github.com/x/1"},{"label":"工作紀錄","url":"https://claude.ai/artifact/fresh"}]},"version":5}
+{"notice":"n","id":"sm-t-stale","data":{"status":"waiting","handoff":{"writtenAt":"2026-12-01T23:00:00Z","now":"舊現況","next":"舊下一步","restart":[{"kind":"shell","label":"x","restart":"y"}]}},"version":5}
+{"notice":"n","id":"sm-t-none","data":{"status":"active","statusText":"做到一半"},"version":5}
+EOF2
+CV=$("$SM" convert-orchestrator "$OS" "$OR" 2>"$TMP/cv.err")
+cv() { printf '%s\n' "$CV" | jq -r --arg n "$1" "select(.name == \$n) | $2"; }
+t "convert 只轉 archived 與 lost" [ "$(printf '%s\n' "$CV" | jq -r .name | tr '\n' ' ')" = "sm-t-fresh sm-t-stale sm-t-none " ]
+t "convert 在 stderr 列出略過的 running" [ "$(grep -c 'sm-t-run' "$TMP/cv.err")" = 1 ]
+t "新的交接原樣沿用，含背景工作" [ "$(cv sm-t-fresh '[.handoff.now, .handoff.next, (.handoff.restart | length)] | join("|")')" = "在跑 CI|merge|1" ]
+t "worklog 認舊標籤「工作紀錄」" [ "$(cv sm-t-fresh .worklog)" = "https://claude.ai/artifact/fresh" ]
+t "at 用 archivedAt，model、effort 帶過來" [ "$(cv sm-t-fresh '[.at, .model, .effort] | join("|")')" = "2026-12-01T00:01:00Z|opus|high" ]
+t "比 archive 請求早的交接標成可能過時" [ "$(cv sm-t-stale '.handoff.now' | grep -c '可能過時')" = 1 ]
+t "過時的交接不重啟背景工作" [ "$(cv sm-t-stale '.handoff.restart | length')" = 0 ]
+t "沒有交接時寫最後回報" [ "$(cv sm-t-none '.handoff.now' | grep -c '做到一半')" = 1 ]
+t "沒有 archivedAt 時 at 用 spawnedAt" [ "$(cv sm-t-none .at)" = "2026-12-03T00:00:00Z" ]
+printf '%s\n' "$CV" > "$TMP/cv.jsonl"
+t "convert 的輸出可以直接 import" [ "$("$SM" import "$TMP/cv.jsonl")" = "imported 3" ]
+
 # --- child-cmd：依安裝方式印出子 skill 的指令 ---
 PL="$TMP/plugins/cache/m/session-manager/1.0.0"
 mkdir -p "$PL/.claude-plugin" "$PL/skills/session-manager/scripts"

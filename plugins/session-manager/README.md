@@ -51,7 +51,12 @@ plugin 裡有兩個 skill：
 ## 從 session-orchestrator 搬過來
 
 1. 用舊的 orchestrator 對所有 running 的 session 做 `archive all`（舊的子 session 只接受 `session-orchestrator` 送的 ARCHIVE）。
-2. 把舊總表裡 `archived` 的 session 轉成 `archive` 事件（每行要有 `name`、`sessionId`、`cwd`，可帶 `model`、`effort`、`handoff`、`worklog`），用 `sm.sh import <檔>` 寫入。
+2. 用 `db_list`（`as_file`）匯出舊總表的 `sessions` 與 `reports`，再轉成 `archive` 事件並寫入：
+   ```
+   sm.sh convert-orchestrator <sessions 檔> <reports 檔> > import.jsonl
+   sm.sh import import.jsonl
+   ```
+   只轉 `archived` 與 `lost`；還在 running 的會列在 stderr。交接比最後一次 archive 請求早的，標成「可能過時」，不重啟背景工作。
 3. 開 manager，`resume all`。子 session 會改用 `managed-session`。
 
 ## 限制

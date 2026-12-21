@@ -482,6 +482,33 @@ cmd_import() {
   printf '%s\n' "$names" | grep -c . | sed 's/^/imported /'
 }
 
+# convert-orchestrator <sessions 檔> <reports 檔>：把舊 session-orchestrator 總表的匯出（db_list as_file，一行一份文件）
+# 轉成 import 用的 archive 事件，印到 stdout。只轉 lifecycle 是 archived 或 lost 的；running 的列在 stderr（要先用舊 orchestrator archive）。
+# 交接在 handoff.writtenAt 不早於 archiveRequestedAt 時原樣沿用（舊規則）；比較早的標成「可能過時」、不重啟背景工作；沒有交接就寫最後回報。
+cmd_convert_orchestrator() {
+  [ $# -eq 2 ] || die 1 "用法：sm.sh convert-orchestrator <sessions 檔> <reports 檔>"
+  [ -f "$1" ] && [ -f "$2" ] || die 1 "檔案不存在"
+  local skipped
+  skipped=$(jq -r 'select(.data.lifecycle == "running") | .id' "$1" | tr '\n' ' ')
+  [ -z "$skipped" ] || echo "sm: 略過 running（先用舊 orchestrator archive）：$skipped" >&2
+  jq -n -c --slurpfile s "$1" --slurpfile r "$2" '
+    ($r | map({key: .id, value: .data}) | from_entries) as $rep
+    | $s[] | select(.data.lifecycle == "archived" or .data.lifecycle == "lost")
+    | .id as $n | .data as $d | ($rep[$n] // {}) as $p
+    | (($p.handoff // null) | if . != null and (.now | type) == "string" and (.next | type) == "string" then . else null end) as $h
+    | ($h != null and (($h.writtenAt // "") >= ($d.archiveRequestedAt // ""))) as $fresh
+    | ([$p.links[]? | select(.label == "worklog" or .label == "工作紀錄") | .url | select(type == "string" and startswith("https://"))] | last) as $wl
+    | {at: ($d.archivedAt // $d.spawnedAt), event: "archive", name: $n, sessionId: $d.sessionId, cwd: $d.cwd,
+       repo: $d.repo, tmux: $d.tmux, model: $d.model, effort: $d.effort, task: $d.task, worklog: $wl,
+       handoff: (if $fresh then {now: $h.now, next: $h.next,
+                   restart: [($h.restart // [])[] | select(type == "object") | {kind: (.kind // ""), label: (.label // ""), restart: (.restart // "")}]}
+                 elif $h then {now: ("（舊交接寫於 " + ($h.writtenAt // "?") + "，早於最後一次 archive 請求，可能過時）" + $h.now),
+                       next: ("先讀 worklog 與 git 狀態確認現況，再問使用者。舊交接的下一步：" + $h.next), restart: []}
+                 else {now: ("舊總表沒有交接（" + ($d.lifecycle) + "）。最後回報：" + ($p.statusText // $p.focus // "沒有")),
+                       next: "先讀 worklog 與 git 狀態，再問使用者下一步", restart: []} end)}
+    | with_entries(select(.value != null and .value != ""))'
+}
+
 # resume_prompt <現況 JSON>：子 session 的 resume prompt，交接直接寫在裡面。
 resume_prompt() {
   printf '%s' "$1" | jq -r --arg cmd "$(cmd_child_cmd)" --arg mgr "$MANAGER" '
@@ -635,6 +662,7 @@ case "$sub" in
   list) cmd_list "$@" ;;
   wakes) [ $# -eq 0 ] || die 1 "用法：sm.sh wakes"; cmd_wakes ;;
   import) cmd_import "$@" ;;
+  convert-orchestrator) cmd_convert_orchestrator "$@" ;;
   child-cmd) cmd_child_cmd ;;
-  *) die 1 "用法：sm.sh {uuid|trust|byname|spawn|stop|resume|rmwt|record|state|list|wakes|import|child-cmd} ..." ;;
+  *) die 1 "用法：sm.sh {uuid|trust|byname|spawn|stop|resume|rmwt|record|state|list|wakes|import|convert-orchestrator|child-cmd} ..." ;;
 esac
