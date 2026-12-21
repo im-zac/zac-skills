@@ -390,7 +390,7 @@ cmd_wakes() {
 #     --check：只檢查交接與 req，不寫入、不管 process 在不在（stop 之前先跑）
 #   wake (--at <UTC ISO> [--reason <文字>] | --clear)
 #   wake-failed --reason <文字>
-#   close
+#   close [--reason <文字>]
 cmd_record() {
   [ $# -ge 2 ] || die 1 "用法：sm.sh record <event> <name> [選項]"
   local ev="$1" name="$2" st lc id req="" hf="" wake="" wreason="" clear="" reason="" ho="null" worklog="" wj="null" check=""
@@ -457,7 +457,7 @@ cmd_record() {
     close)
       [ "$lc" = "closed" ] && die 11 "$name 已經 close"
       alive_id "$id" && die 7 "$name 還在執行，先 sm.sh stop $name"
-      append "$(jq -n -c --arg n "$name" '{event: "close", name: $n}')" ;;
+      append "$(jq -n -c --arg n "$name" --arg r "$reason" '{event: "close", name: $n} + (if $r == "" then {} else {reason: $r} end)')" ;;
     *) die 1 "不認得的事件：${ev}（可用 archive-request、archive、wake、wake-failed、close）" ;;
   esac
 }

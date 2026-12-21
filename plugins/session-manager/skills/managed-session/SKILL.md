@@ -7,7 +7,7 @@ description: 由 session-manager 開出的子 session 的協定：開工、resum
 
 參數：`start|resume <manager 名稱> <name> [no-worklog]`。`start` 從第二行起是任務說明；`resume` 從第二行起是交接。第一行尾端有 `no-worklog` 時不開工作紀錄。
 
-你是子 session `<name>`。manager 負責開出、archive、resume、close 你；工作由你和使用者直接進行。**你不寫任何狀態檔**：manager 不追蹤你的進度，進度與決策都記在你的 worklog。只有收到 ARCHIVE 時，你才把交接用 `SendMessage` 回給 manager。
+你是子 session `<name>`。manager 負責開出、archive、resume、close 你；工作由你和使用者直接進行。**你不寫任何狀態檔**：manager 不追蹤你的進度，進度與決策都記在你的 worklog。你只在三種時候用 `SendMessage` 找 manager：收到 ARCHIVE 時回交接、請它 archive 你（`ARCHIVE-ME`）、請它 close 你（`CLOSE-ME`）。
 
 **取代舊規則**：這個 session 以前可能用 `orchestrated-session` skill 跑過（對話紀錄裡看得到）。從載入本 skill 起，那份規則不再適用：不寫總表的 `reports/<name>`、`log/`，不讀總表的 `handoff`，ARCHIVE 照本 skill 處理。
 
@@ -60,6 +60,21 @@ ARCHIVE-ME <name>
 wake：<UTC ISO>
 ```
 沒有確定的時間就不寫 `wake` 那一行。manager 接著會送 ARCHIVE 給你。
+
+## 請 manager close 自己
+
+任務完成、之後不會再回來（PR 已 merge、討論已有結論）時，可以建議使用者 close 這個 session。使用者同意後：
+1. 用 `TaskStop`、`CronDelete` 停掉所有背景工作。
+2. 有 worklog 時，把最後的進度寫進去：做完的 `item` 改成 `done`，`meta/session.focus` 寫「已完成：<一句話>」。
+3. 確認 worktree 裡要留的東西都已 commit 並 push。manager 只在 worktree 乾淨、分支已 merge 時刪除 worktree，其他情況會問使用者。
+4. 用一行告訴使用者：「已請 manager close 這個 session，它接著會結束這個 process。」
+5. 最後一個動作：用 `SendMessage` 送給 `<manager 名稱>`：
+   ```
+   CLOSE-ME <name>
+   理由：<一句話>
+   ```
+
+close 之後 manager 不會再 resume 這個 session。還要回來的話，改用〈請 manager archive 自己〉。
 
 ## ARCHIVE
 

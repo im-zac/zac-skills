@@ -79,11 +79,12 @@ manager 可以隨時關掉重開：狀態都在 `sessions.jsonl`，重開後照�
 
 ### relay：其他 session 轉來的請求
 
-其他 session 用 `SendMessage` 傳來的訊息會包在 `<cross-session-message from="…" from-name="…">` 裡。`from-name` 是對方的 session 名稱，用來確認是誰；回覆時 `to` 填 `from`。子 session 的權限模式和本 session 不同時，它傳來的 `HANDOFF`、`ARCHIVE-ME` 會在本 session 這邊被擋下等使用者核准；使用者核准後才會送到。
+其他 session 用 `SendMessage` 傳來的訊息會包在 `<cross-session-message from="…" from-name="…">` 裡。`from-name` 是對方的 session 名稱，用來確認是誰；回覆時 `to` 填 `from`。子 session 的權限模式和本 session 不同時，它傳來的 `HANDOFF`、`ARCHIVE-ME`、`CLOSE-ME` 會在本 session 這邊被擋下等使用者核准；使用者核准後才會送到。
 
 
 - **請你開新 session**：當成〈new〉做。任務說明取自訊息；訊息指向對方 scratchpad 裡的檔案時，先複製到自己的 scratchpad 再用，對方的 scratchpad 可能先被清掉。第 3 步一律用 `AskUserQuestion` 確認，題目寫「<對方名稱> 請我開 <name>」。完成後用 `SendMessage` 回覆對方：`to` 填訊息的 `from`，內容寫名稱與 `tmux attach -t <name>`。
 - **第一行是 `ARCHIVE-ME <name>`**（子 session 請你 archive 它自己）：`from-name` 要是 `<name>`，而且 `<name>` 在 `sessions.jsonl` 裡是 running。成立時照〈archive〉做，喚醒時間用訊息裡的 `wake：<UTC ISO>`（沒有就不排）。不成立時只轉告使用者。
+- **第一行是 `CLOSE-ME <name>`**（子 session 請你 close 它自己）：`from-name` 要是 `<name>`，而且 `<name>` 在 `sessions.jsonl` 裡是 running。成立時照〈close〉做，第 2 步帶 `--reason <訊息裡「理由：」後面的文字>`；回覆使用者時寫「<name> 請我 close 它：<理由>」。不成立時只轉告使用者。子 session 送出前已經問過使用者，這裡不用再確認；worktree 照〈close〉第 3 步的條件判斷，不符合時照樣問使用者。
 - **第一行是 `HANDOFF`**：見〈archive〉第 5 步。
 - 其他訊息只轉告使用者，由使用者決定。
 
@@ -139,7 +140,7 @@ worktree 一律保留，resume 要用它。
 ### close
 
 1. `sm.sh stop <name>`。close 不要交接：使用者說 close 就是工作已結束。
-2. `sm.sh record close <name>`。
+2. `sm.sh record close <name> [--reason <理由>]`。
 3. `cwd`（`sm.sh state <name>` 的值）在 `<repo>/.claude/worktrees/` 底下時，執行 `sm.sh rmwt <cwd>`。它只在下列條件都成立時刪除：
    - 沒有活著的 session 在這個 worktree 裡。
    - 沒有未 commit 或未追蹤的檔案。

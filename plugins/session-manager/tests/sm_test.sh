@@ -185,7 +185,8 @@ t "running 時不能 record wake" code 11 "$SM" record wake sm-t-a --at 2030-01-
 "$SM" stop sm-t-a >/dev/null
 "$SM" record archive sm-t-a --wake 2030-02-02T00:00:00Z >/dev/null
 t "沒有交接的 archive 也可以，喚醒時間照記" [ "$(st sm-t-a '[.state, (.handoff // "none"), .wake.at] | join("|")')" = "archived|none|2030-02-02T00:00:00Z" ]
-"$SM" record close sm-t-a >/dev/null
+"$SM" record close sm-t-a --reason "任務完成" >/dev/null
+t "close 帶 --reason 時記進事件" [ "$(tail -n 1 "$SM_STATE_DIR/sessions.jsonl" | jq -r '[.event, .reason] | join("|")')" = "close|任務完成" ]
 t "close 後 state 是 closed" [ "$(st sm-t-a .state)" = "closed" ]
 t "close 後 wakes 不列出" [ "$("$SM" wakes | grep -c sm-t-a)" = 0 ]
 t "closed 的 session 不能 resume" code 11 "$SM" resume sm-t-a
