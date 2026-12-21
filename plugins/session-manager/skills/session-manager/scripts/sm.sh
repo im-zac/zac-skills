@@ -20,6 +20,9 @@ GH_BIN="${SM_GH_BIN:-$(command -v gh)}"
 
 die() { echo "sm: $2" >&2; exit "$1"; }
 
+# state_dirs：建立狀態目錄，只有本人能讀寫（launch 腳本可能帶 SM_PASS_ENV 的值，sessions.jsonl 有交接內容）。
+state_dirs() { mkdir -p "$STATE_DIR/launch" && chmod 700 "$STATE_DIR" "$STATE_DIR/launch"; }
+
 valid_name() {
   case "$1" in
     ''|-*|*[!a-z0-9-]*) return 1 ;;
@@ -143,7 +146,7 @@ check_unset_env() {
 launcher() {
   local name="$1" pf="$2" f v isset val fp
   shift 2
-  mkdir -p "$STATE_DIR/launch"
+  state_dirs
   f="$STATE_DIR/launch/$name.sh"
   {
     echo '#!/usr/bin/env bash'
@@ -321,7 +324,7 @@ with_state() {
 append() {
   local line i=0
   line=$(printf '%s' "$1" | jq -c --arg at "$(now_iso)" '{at: $at} + .') || die 1 "事件不是 JSON"
-  mkdir -p "$STATE_DIR"
+  state_dirs
   while ! mkdir "$JSONL.lock" 2>/dev/null; do
     i=$((i + 1))
     [ "$i" -lt 50 ] || die 4 "拿不到鎖：$JSONL.lock（沒有其他 sm.sh 在跑的話，手動刪掉這個資料夾）"
@@ -516,7 +519,7 @@ cmd_spawn() {
   trust=$(cmd_trust "$repo")
   [ "$trust" = "untrusted" ] && die 2 "repo 還沒接受資料夾信任：$repo"
   uuid=$(cmd_uuid)
-  mkdir -p "$STATE_DIR/launch"
+  state_dirs
   cp "$pf" "$STATE_DIR/launch/$name.prompt"
   if [ "$trust" = "trusted" ]; then
     dir=$(git -C "$repo" rev-parse --show-toplevel)
@@ -590,7 +593,7 @@ cmd_resume() {
   [ -d "$cwd" ] || die 5 "cwd 不存在：${cwd}"
   [ -n "$CLAUDE_BIN" ] || die 1 "找不到 claude 執行檔"
   if tmux has-session -t "=$name" 2>/dev/null; then die 3 "tmux session 已存在：${name}"; fi
-  mkdir -p "$STATE_DIR/launch"
+  state_dirs
   resume_prompt "$st" > "$STATE_DIR/launch/$name.prompt"
   lf=$(launcher "$name" "$STATE_DIR/launch/$name.prompt" -r "$id" -n "$name" ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"})
   tmux new-session -d -s "$name" -c "$cwd" "bash $(printf '%q' "$lf")" || die 1 "tmux new-session 失敗：${name}"

@@ -141,7 +141,8 @@ t "交接的 wake 寫到頂層" [ "$(st sm-t-a .wake.at)" = "2030-01-02T03:04:05
 t "archive 清掉 archiveRequest" [ "$(st sm-t-a '.archiveRequest // "none"')" = "none" ]
 t "archive 保留 sessionId、model" [ "$(st sm-t-a '[.sessionId, .model] | join("|")')" = "$A_ID|sonnet" ]
 RP=$("$SM" resume sm-t-a --prompt-only)
-t "resume prompt 第一行是子 skill 指令" [ "$(printf '%s\n' "$RP" | sed -n 1p)" = "/managed-session resume session-manager sm-t-a" ]
+t "resume prompt 第一行是子 skill 指令" [ "$(printf '%s\n' "$RP" | sed -n 1p)" = "$("$SM" child-cmd) resume session-manager sm-t-a" ]
+t "狀態目錄只有本人能讀寫" [ "$(stat -f %Lp "$SM_STATE_DIR")" = 700 ] && [ "$(stat -f %Lp "$SM_STATE_DIR/launch")" = 700 ]
 t "resume prompt 帶現況（引號、\$ 原樣）" [ "$(printf '%s\n' "$RP" | grep -cF '現況：等 PR #12 的 CI，"引號" 與 $HOME')" = 1 ]
 t "resume prompt 帶下一步" [ "$(printf '%s\n' "$RP" | grep -cF '下一步：CI 綠了就 merge')" = 1 ]
 t "resume prompt 帶背景工作" [ "$(printf '%s\n' "$RP" | grep -cF '1. [monitor] PR 12 CI：Monitor：gh pr checks 12 --watch')" = 1 ]
