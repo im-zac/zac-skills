@@ -115,7 +115,7 @@ tracker comment 寫在狀態有實質變化時（完成一段、被擋、收尾�
 
 - 網址：<url>（<UTC ISO 起始時間>起）
 
-## 已封存（不再寫入；要查舊紀錄用 ArtifactData 讀）
+## 已封存（不再寫入；要查舊紀錄，照 worklog skill 的〈資料工具〉用 `ArtifactData` 或 `mcp__claude-artifacts__db_get` 讀）
 
 - <url>（<起>～<迄>）
 
