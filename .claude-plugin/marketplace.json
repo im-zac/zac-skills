@@ -29,6 +29,17 @@
       "homepage": "https://github.com/im-zac/zac-skills/tree/main/plugins/session-orchestrator"
     },
     {
+      "name": "session-manager",
+      "description": "用一個 manager session 在 tmux 裡開出、archive、resume、close 其他 Claude Code session；archive 時可排程喚醒。狀態只記在本機 sessions.jsonl，不用 artifact。",
+      "author": {
+        "name": "im-zac",
+        "url": "https://github.com/im-zac"
+      },
+      "source": "./plugins/session-manager",
+      "category": "productivity",
+      "homepage": "https://github.com/im-zac/zac-skills/tree/main/plugins/session-manager"
+    },
+    {
       "name": "telecipher",
       "description": "session 需要 token／API key 時向 telecipher 登錄需求，使用者在 telecipher 頁面填值直接寫檔，值不經 Claude 對話。",
       "author": {

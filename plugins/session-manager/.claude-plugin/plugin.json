@@ -1,0 +1,18 @@
+{
+  "name": "session-manager",
+  "description": "用一個 manager session 在 tmux 裡開出、archive、resume、close 其他 Claude Code session；archive 時可排程喚醒。狀態只記在本機 sessions.jsonl，不用 artifact。",
+  "author": {
+    "name": "im-zac",
+    "url": "https://github.com/im-zac"
+  },
+  "homepage": "https://github.com/im-zac/zac-skills/tree/main/plugins/session-manager",
+  "repository": "https://github.com/im-zac/zac-skills",
+  "license": "MIT",
+  "keywords": [
+    "session",
+    "manager",
+    "tmux",
+    "resume",
+    "schedule"
+  ]
+}
