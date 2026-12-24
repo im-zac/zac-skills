@@ -6,9 +6,10 @@
   run.sh --wait <id>      接回等待
   run.sh --output <id>    印出完整輸出
 
-exit code：0 執行完（看 exit=）｜2 token 問題｜3 登錄被拒｜4 連不上｜5 拒絕｜6 過期｜7 參數錯｜8 取消｜9 停止｜10 結果不明
+exit code：0 執行完（看 exit=）｜2 token 問題｜3 登錄被拒｜4 連不上｜5 拒絕｜6 過期｜7 參數錯｜8 取消｜9 停止｜10 結果不明｜11 等待中斷，指令仍在執行或已結束
 """
 import argparse
+import http.client
 import json
 import os
 import re
@@ -55,7 +56,7 @@ def call(method, path, body=None, timeout=15):
             status, raw = res.status, res.read()
     except urllib.error.HTTPError as e:
         status, raw = e.code, e.read()
-    except (OSError, urllib.error.URLError) as e:
+    except (OSError, http.client.HTTPException) as e:  # 後者：回應傳到一半斷線
         raise Unreachable(str(e)) from e
     try:
         parsed = json.loads(raw)
@@ -81,8 +82,33 @@ def tail(text):
 
 
 def fetch_output(rid):
+    """完整輸出。讀不到丟 Unreachable，不能讓它看起來像「沒有輸出」。"""
     status, body = call("GET", f"/api/requests/{rid}/output", timeout=30)
-    return body.get("text", "") if status == 200 else ""
+    if status == 404:
+        die(3, f"teleshell 沒有這筆需求：{rid}")
+    if status != 200 or "text" not in body:
+        raise Unreachable(f"HTTP {status}")
+    return body["text"]
+
+
+def on_abort(rid):
+    """等待被中止就沒有人會讀結果，所以取消還沒同意的需求。已經同意的不受影響，要如實回報。"""
+    def abort(signum, _frame):
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(s, signal.SIG_IGN)
+        try:
+            state = call("DELETE", f"/api/requests/{rid}", timeout=5)[1].get("status")
+        except Unreachable:
+            state = None
+        line, code = (f"CANCELLED {rid}", 8) if state == "cancelled" else (f"DETACHED {rid}", 11)
+        try:
+            os.write(1, f"{line}\n".encode())  # 不用 print：可能正好中斷在另一個 print 裡
+        except OSError:
+            pass
+        os._exit(code)
+
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(s, abort)
 
 
 def wait(rid):
@@ -112,7 +138,7 @@ def finish(rid, state, body):
         try:
             text, cut = tail(fetch_output(rid))
         except Unreachable:
-            text, cut = "（讀不到輸出）\n", True
+            text, cut = f"（讀不到輸出，用 --output {rid} 再讀一次）\n", False
         if cut:
             print(f"（輸出已截斷，完整內容用 --output {rid}）")
         sys.stdout.write(text if not text or text.endswith("\n") else text + "\n")
@@ -179,6 +205,7 @@ def main():
             sys.stdout.write(fetch_output(a.output))
             return 0
         if a.wait:
+            on_abort(a.wait)
             return wait(a.wait)
         body = {"session": a.session or session_name(), "cwd": os.path.abspath(os.path.expanduser(a.cwd)), "command": command, "reason": a.reason}
         if a.expires_minutes is not None:
@@ -191,18 +218,7 @@ def main():
     if status != 201:
         die(3, f"登錄被拒（HTTP {status}）：{reason_of(res)}")
     rid = res["id"]
-
-    def abort(signum, _frame):
-        """等待被中止就沒有人會讀結果，所以取消還沒同意的需求。執行中的不受影響。"""
-        signal.signal(signum, signal.SIG_IGN)
-        try:
-            call("DELETE", f"/api/requests/{rid}", timeout=5)
-        except Unreachable:
-            pass
-        os._exit(8)
-
-    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(s, abort)
+    on_abort(rid)
     print(f"REGISTERED {rid} {res.get('url') or URL + '/requests/' + rid}", flush=True)
     return wait(rid)
 

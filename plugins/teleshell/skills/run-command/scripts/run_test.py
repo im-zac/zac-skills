@@ -15,7 +15,7 @@ TOKEN = "tok-" + os.urandom(8).hex()  # 隨機，才不會誤中別的程序的�
 
 
 class Fake:
-    def __init__(self, waits=(), post=(201, {"id": RID, "url": "https://x.test/requests/" + RID}), output=""):
+    def __init__(self, waits=(), post=(201, {"id": RID, "url": "https://x.test/requests/" + RID}), output="", output_status=200, delete="cancelled", cut_output=False):
         self.calls, waits = [], list(waits)
         fake = self
 
@@ -30,7 +30,7 @@ class Fake:
                 if self.command == "POST":
                     code, res = post
                 elif self.path.endswith("/output"):
-                    code, res = 200, {"text": output, "truncated": False}
+                    code, res = output_status, {"text": output, "truncated": False}
                 elif "/wait" in self.path:
                     item = waits.pop(0) if waits else "hang"
                     if item == "hang":
@@ -38,11 +38,11 @@ class Fake:
                         item = {"status": "pending"}
                     code, res = item if isinstance(item, tuple) else (200, item)
                 else:
-                    code, res = 200, {"status": "cancelled"}
+                    code, res = 200, {"status": delete}
                 data = json.dumps(res).encode()
                 try:
                     self.send_response(code)
-                    self.send_header("content-length", str(len(data)))
+                    self.send_header("content-length", str(len(data) + (50 if cut_output and self.path.endswith("/output") else 0)))
                     self.end_headers()
                     self.wfile.write(data)
                 except OSError:
@@ -142,8 +142,31 @@ class RunTest(unittest.TestCase):
             self.assertNotIn(TOKEN, subprocess.run(["ps", "-axo", "args"], capture_output=True, text=True).stdout)
             p.send_signal(sig)
             self.assertEqual(p.wait(5), 8)
+            self.assertEqual(p.stdout.read(), f"CANCELLED {RID}\n")
             p.stdout.close()
             self.assertIn(("DELETE", f"/api/requests/{RID}", None, TOKEN), f.calls)
+
+    def test_abort_after_approval_is_not_cancelled(self):
+        for args in (["--cwd", "/tmp", "--reason", "r", "--", "ls"], ["--wait", RID]):
+            f = Fake(delete="running")
+            p = subprocess.Popen(["bash", os.path.join(HERE, "run.sh"), *args], env=self.env(f.url), stdout=subprocess.PIPE, text=True)
+            self.addCleanup(p.kill)
+            deadline = time.monotonic() + 5
+            while not any("/wait" in c[1] for c in f.calls) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            p.send_signal(signal.SIGTERM)
+            self.assertEqual(p.wait(5), 11)
+            self.assertEqual(p.stdout.read().splitlines()[-1], f"DETACHED {RID}")
+            p.stdout.close()
+
+    def test_unreadable_output_is_reported(self):
+        done = {"status": "done", "exitCode": 0}
+        for kw in ({"output_status": 500}, {"cut_output": True}):
+            r = self.submit(Fake([done], **kw), "ls")
+            self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, f"DONE {RID} exit=0"), r.stderr)
+            self.assertIn("讀不到輸出", r.stdout)
+            self.assertEqual(self.run_cli(Fake(**kw), "--output", RID).returncode, 4)
+        self.assertEqual(self.run_cli(Fake(output_status=404), "--output", RID).returncode, 3)
 
 
 if __name__ == "__main__":
