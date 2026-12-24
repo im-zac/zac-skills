@@ -50,8 +50,8 @@ manager 可以隨時關掉重開：狀態都在 `sessions.jsonl`，重開後照�
      | 任務 | 模型 | effort |
      |--|--|--|
      | 範圍明確、照固定步驟做（改文案、跑指令查結果、整理資料） | `haiku` | `low`｜`medium` |
-     | 一般開發（修 bug、加功能、寫測試、review） | `sonnet` | `high` |
-     | 需要深度推理（架構設計、難查的 bug、跨多處的大改動） | `opus` | `high`｜`xhigh` |
+     | 一般開發（修 bug、加功能、寫測試、review） | `opus` | `medium` |
+     | 需要深度推理（架構設計、交易引擎、下單與帳務、難查的 bug、跨多處的大改動） | `opus` | `high`｜`xhigh` |
      | 最難的任務（全新系統設計、`opus` 已經卡住的問題） | `fable` | `xhigh`｜`max` |
 
 4. 用 Write 工具把 start prompt 寫進 `<scratchpad>/spawn-<name>.txt`（shell 的 heredoc 會展開 `$` 與反引號）。`<子 skill 指令>` 是 `sm.sh child-cmd` 的輸出：
