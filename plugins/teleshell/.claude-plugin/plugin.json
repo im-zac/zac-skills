@@ -1,0 +1,9 @@
+{
+  "name": "teleshell",
+  "description": "agent 需要使用者執行 shell 指令時，送到 teleshell；使用者在手機上看完整指令並同意後執行，結果回到 agent。",
+  "author": { "name": "im-zac", "url": "https://github.com/im-zac" },
+  "homepage": "https://github.com/im-zac/zac-skills/tree/main/plugins/teleshell",
+  "repository": "https://github.com/im-zac/zac-skills",
+  "license": "MIT",
+  "keywords": ["shell", "remote-control", "approval", "worktree", "notification"]
+}

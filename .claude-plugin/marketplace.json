@@ -51,6 +51,17 @@
       "homepage": "https://github.com/im-zac/zac-skills/tree/main/plugins/telecipher"
     },
     {
+      "name": "teleshell",
+      "description": "agent 需要使用者執行 shell 指令時，送到 teleshell；使用者在手機上看完整指令並同意後執行，結果回到 agent。",
+      "author": {
+        "name": "im-zac",
+        "url": "https://github.com/im-zac"
+      },
+      "source": "./plugins/teleshell",
+      "category": "productivity",
+      "homepage": "https://github.com/im-zac/zac-skills/tree/main/plugins/teleshell"
+    },
+    {
       "name": "task-orchestrator",
       "description": "派工主控 session：查證、派工給 subagent、抽查、走 PR，並在 worklog 頁面維護派工主控台。專案的 tracker、repo、流程寫在設定檔。",
       "author": {
