@@ -2,12 +2,13 @@
 # sm.sh：session-manager 的 shell 操作。只做確定性的事：檢查、啟動、等待、結束，以及讀寫 sessions.jsonl。
 # 相容 macOS 內建 bash 3.2。
 # 退出碼：0 成功｜1 用法錯誤｜2 repo 未接受信任｜3 tmux 名稱已被使用｜4 逾時｜5 目錄不存在｜6 找不到活著的 session｜7 session 還在執行
-#   8 同名的活著 session 不只一個｜9 worktree 不符合刪除條件｜10 名稱在 sessions.jsonl 裡還沒 close｜11 狀態不符，什麼都沒做｜12 sessions.jsonl 裡沒有這個名稱
+#   8 同名的活著 session 不只一個｜9 worktree 不符合刪除條件｜10 名稱在 sessions.jsonl 裡還沒 close｜11 狀態不符，什麼都沒做｜12 sessions.jsonl 裡沒有這個名稱｜13 gh 查詢失敗
 set -u
 
 SESSIONS_DIR="${SM_SESSIONS_DIR:-$HOME/.claude/sessions}"
 CLAUDE_JSON="${SM_CLAUDE_JSON:-$HOME/.claude.json}"
 CLAUDE_BIN="${SM_CLAUDE_BIN:-$(command -v claude)}"
+PROJECTS_DIR="${SM_PROJECTS_DIR:-$HOME/.claude/projects}"
 STATE_DIR="${SM_STATE_DIR:-$HOME/.claude/session-manager}"
 JSONL="$STATE_DIR/sessions.jsonl"
 MANAGER="${SM_MANAGER_NAME:-session-manager}"
@@ -196,7 +197,7 @@ base_ref() {
 
 # rmwt <worktree> [--dry-run] [--force]：close 後清掉 worktree 與它的分支。不先 git fetch：遠端資料舊時判成未 merge，不會誤刪。
 # 條件都成立才刪：沒有活著的 session 在裡面、沒有未 commit 或未追蹤的檔案、分支已合進預設分支（含 squash merge 的 PR）。
-# --force：使用者確認過才用。只檢查有沒有活著的 session，連同未 commit 的檔案一起刪；分支仍然只在已 merge 時刪。
+# --force：使用者確認過才用。只檢查有沒有活著的、或還沒 close 的 session 在用，連同未 commit 的檔案一起刪；分支仍然只在已 merge 時刪。
 cmd_rmwt() {
   local wt="" dry="" force="" a f root why="" n branch="" head base="" ahead=0 merged="" bd=false
   for a in "$@"; do
@@ -218,6 +219,9 @@ cmd_rmwt() {
     case "$(jq -r '.cwd // empty' "$f" 2>/dev/null)" in "$wt"|"$wt"/*) is_live "$f" && n=$((n + 1)) ;; esac
   done
   [ "$n" -gt 0 ] && why="${why}- 有 ${n} 個活著的 session 在裡面
+"
+  a=$(all_states | jq -r --arg w "$wt" 'select(.cwd == $w and .lifecycle != "closed") | .name' | tr '\n' ' ')
+  [ -n "$a" ] && why="${why}- 還沒 close 的 session 記著這個 worktree：${a}
 "
   n=$(git -C "$wt" status --porcelain | grep -c .)
   [ "$n" -gt 0 ] && [ -z "$force" ] && why="${why}- ${n} 個未 commit 或未追蹤的檔案：$(git -C "$wt" status --porcelain | head -n 5 | cut -c4- | tr '\n' ' ')
@@ -251,10 +255,103 @@ cmd_rmwt() {
   jq -n -c --arg wt "$wt" --arg b "$branch" --argjson bd "$bd" '{removed: true, worktree: $wt, branch: $b, branchDeleted: $bd}'
 }
 
+# sweep (<repo> | --session <name>) [--apply]：清掉已 merge 的殘留。預設只列出，--apply 才刪。
+#   分支：最新的 commit 等於某個已 merge PR 的 head，或名稱是 worktree-* 而且 commit 都已在 origin 預設分支裡。
+#     兩種都還要沒有 worktree 在用、不是預設分支、也沒當過 PR 的 base。
+#   subagent worktree（.claude/worktrees/agent-*）：最新的 commit 等於某個已 merge PR 的 head，而且沒有未 commit 的檔案、開它的 session 查得到而且已經結束。
+#   --session：只看這個 session 的 worktree 切過的分支，以及它的 subagent 開的 worktree。要在 rmwt 之前跑，切過的分支記在 worktree 的 reflog。
+# stdout 每行：would-remove|removed、branch|worktree、名稱或路徑、commit。誤刪的分支用 git branch <名稱> <commit> 救回。
+cmd_sweep() {
+  local usage="用法：sm.sh sweep (<repo> | --session <name>) [--apply]" repo="" name="" apply="" st="" id="" cwd="" root base tmp verb="would-remove"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --apply) apply=1; shift ;;
+      --session) [ $# -ge 2 ] || die 1 "$usage"; name="$2"; shift 2 ;;
+      -*) die 1 "$usage" ;;
+      *) [ -z "$repo" ] || die 1 "$usage"; repo="$1"; shift ;;
+    esac
+  done
+  if [ -n "$name" ]; then
+    [ -z "$repo" ] || die 1 "$usage"
+    st=$(need_state "$name") || exit $?
+    id=$(printf '%s' "$st" | jq -r '.sessionId // empty')
+    cwd=$(printf '%s' "$st" | jq -r '.cwd // empty')
+    repo=$(printf '%s' "$st" | jq -r '.repo // empty')
+    [ -n "$repo" ] || repo="${cwd%%/.claude/worktrees/*}"
+    alive_id "$id" && die 7 "$name 還在執行，先 sm.sh stop $name"
+  fi
+  [ -n "$repo" ] || die 1 "$usage"
+  [ -d "$repo" ] || die 5 "目錄不存在：$repo"
+  [ "$(cmd_trust "$repo")" != "not-git" ] || { echo "sm: 不是 git repo，沒有東西要清：$repo" >&2; return 0; }
+  # 主 checkout 的根目錄（<repo> 可能是某個 worktree）。
+  root=$(git -C "$repo" worktree list --porcelain | sed -n '1s/^worktree //p')
+  base=$(base_ref "$root") || base=""
+  [ -n "$GH_BIN" ] || die 13 "找不到 gh"
+  tmp=$(mktemp -d) || die 1 "mktemp 失敗"
+  trap "rm -rf $(printf '%q' "$tmp")" EXIT
+  (cd "$root" && "$GH_BIN" pr list --state merged --limit "${SM_PR_LIMIT:-1000}" --json headRefOid,baseRefName --jq '.[] | "\(.headRefOid) \(.baseRefName)"') > "$tmp/pr" 2>"$tmp/err" \
+    || die 13 "gh 查詢失敗，什麼都沒刪：$(head -n 1 "$tmp/err")"
+  [ -n "$apply" ] && verb="removed"
+
+  # 分支要在刪 agent worktree 之前列，agent worktree 的分支才不會列兩次。
+  if [ -n "$name" ]; then
+    : > "$tmp/scope"
+    case "$cwd" in
+      "$root"/.claude/worktrees/*) [ -d "$cwd" ] && git -C "$cwd" reflog show --format=%gs HEAD 2>/dev/null \
+        | sed -n 's/^checkout: moving from \([^ ]*\) to \([^ ]*\)$/\1 \2/p' | tr ' ' '\n' | sort -u > "$tmp/scope" ;;
+    esac
+  fi
+  : > "$tmp/nocommit"
+  [ -n "$base" ] && git -C "$root" for-each-ref 'refs/heads/worktree-*' --merged="$base" --format='%(refname:short)' > "$tmp/nocommit"
+  git -C "$root" for-each-ref refs/heads --format='%(objectname) %(refname:short) %(worktreepath)' \
+    | awk -v prs="$tmp/pr" -v nocommit="$tmp/nocommit" -v scope="${name:+$tmp/scope}" -v def="${base#origin/}" '
+        BEGIN { while ((getline l < prs) > 0) { split(l, a, " "); oid[a[1]] = 1; isbase[a[2]] = 1 }
+                while ((getline l < nocommit) > 0) landed[l] = 1
+                if (scope != "") while ((getline l < scope) > 0) want[l] = 1 }
+        (($1 in oid) || ($2 in landed)) && NF == 2 && $2 != def && !($2 in isbase) && (scope == "" || ($2 in want)) { print $1, $2 }' > "$tmp/branches"
+
+  sweep_agents "$root" "$id" "$name" "$apply" "$tmp" "$verb"
+  local oid b
+  while read -r oid b; do
+    # 帶舊值刪除：列出之後分支又有新 commit 時不刪。
+    if [ -n "$apply" ]; then git -C "$root" update-ref -d "refs/heads/$b" "$oid" 2>/dev/null || { echo "保留 ${b}：刪除失敗" >&2; continue; }; fi
+    printf '%s\tbranch\t%s\t%s\n' "$verb" "$b" "$oid"
+  done < "$tmp/branches"
+}
+
+# sweep_agents <root> <sessionId> <name> <apply> <tmp> <verb>：sweep 的 subagent worktree 部分。
+sweep_agents() {
+  local root="$1" only="$2" name="$3" apply="$4" tmp="$5" verb="$6" wt a head owner branch
+  if [ -n "$name" ]; then
+    [ -n "$only" ] && find "$PROJECTS_DIR"/*/"$only"/subagents -name 'agent-*.jsonl' 2>/dev/null
+  else
+    find "$PROJECTS_DIR/$(printf '%s' "$root" | sed 's/[^a-zA-Z0-9]/-/g')"* -path '*/subagents/*' -name 'agent-*.jsonl' 2>/dev/null
+  fi | sed -n 's#^.*/\([^/]*\)/subagents/.*\(agent-[^/]*\)\.jsonl$#\2 \1#p' > "$tmp/owners"
+  git -C "$root" worktree list --porcelain | sed -n "s#^worktree ##p" | grep "/.claude/worktrees/agent-[^/]*\$" > "$tmp/agents"
+  while IFS= read -r wt; do
+    a="${wt##*/}"
+    [ -d "$wt" ] || continue
+    owner=$(awk -v a="$a" '$1 == a { print $2; exit }' "$tmp/owners")
+    [ -n "$name" ] && [ -z "$owner" ] && continue
+    head=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || continue
+    grep -q "^$head " "$tmp/pr" || { [ -n "$name" ] && echo "保留 ${a}：沒有 head 相同的已 merge PR" >&2; continue; }
+    [ -n "$owner" ] || { echo "保留 ${a}：查不到是哪個 session 開的" >&2; continue; }
+    if alive_id "$owner"; then echo "保留 ${a}：開它的 session 還在執行" >&2; continue; fi
+    [ -z "$(git -C "$wt" status --porcelain | head -n 1)" ] || { echo "保留 ${a}：有未 commit 的檔案" >&2; continue; }
+    branch=$(git -C "$wt" symbolic-ref -q --short HEAD) || branch=""
+    if [ -n "$apply" ]; then
+      git -C "$root" worktree unlock "$wt" >/dev/null 2>&1
+      git -C "$root" worktree remove "$wt" >/dev/null 2>&1 || { echo "保留 ${a}：git worktree remove 失敗" >&2; continue; }
+      [ -n "$branch" ] && git -C "$root" update-ref -d "refs/heads/$branch" "$head" 2>/dev/null
+    fi
+    printf '%s\tworktree\t%s\t%s\n' "$verb" "$wt" "$head"
+  done < "$tmp/agents"
+}
 
 # ---------- sessions.jsonl ----------
 # 一行一個事件，只追加不改寫。只有 manager（經由本腳本）寫入。
-# 事件：spawn｜resume｜archive-request｜archive｜wake｜wake-failed｜close。
+# 事件：spawn｜resume｜cwd｜archive-request｜archive｜wake｜wake-failed｜close。
+# cwd：子 session 後來自己進了 worktree，stop 時補記。
 # 每個名稱的現況＝把它的事件依序摺疊（FOLD）。spawn 會從頭開始，所以 close 之後同名的新 session 不會繼承舊欄位。
 
 FOLD='
@@ -343,6 +440,26 @@ need_state() {
   printf '%s' "$j"
 }
 
+# note_worktree <name> <現況 JSON>：子 session 自己進過 worktree 時，把 cwd 改記成最後進的那一個，close 才清得到。
+# 來源是對話紀錄的 worktree-state，不用 registry 的 cwd：session 可能只是暫時 cd 到別人的 worktree，而且當掉後 registry 就沒了。
+note_worktree() {
+  local id repo old f wt
+  id=$(printf '%s' "$2" | jq -r '.sessionId // empty')
+  old=$(printf '%s' "$2" | jq -r '.cwd // empty')
+  repo=$(printf '%s' "$2" | jq -r '.repo // empty')
+  [ -n "$id" ] || return 0
+  [ -n "$repo" ] || repo="${old%%/.claude/worktrees/*}"
+  for f in "$PROJECTS_DIR"/*/"$id.jsonl"; do
+    [ -f "$f" ] || continue
+    wt=$(grep -F '"type":"worktree-state"' "$f" | jq -R -r 'fromjson? | .worktreeSession.worktreePath // empty' | tail -n 1)
+    case "$wt" in "$repo"/.claude/worktrees/*) ;; *) continue ;; esac
+    [ "$wt" != "$old" ] && [ -d "$wt" ] || continue
+    append "$(jq -n -c --arg n "$1" --arg c "$wt" '{event: "cwd", name: $n, cwd: $c}')" >/dev/null
+    return 0
+  done
+  return 0
+}
+
 cmd_state() {
   [ $# -eq 1 ] || die 1 "用法：sm.sh state <name>"
   local j; j=$(need_state "$1") || exit $?; with_state "$j"
@@ -384,7 +501,40 @@ cmd_wakes() {
   done
 }
 
-# record <event> <name> [選項]：manager 寫入 spawn、resume 以外的事件。
+# board：印出 manager worklog 頁要寫的內容 {slug, ops}，由現況整份產生，直接當 db_write 的參數。沒設定 worklog 時不印。
+# board --set <https 網址>：設定 manager 的 worklog 頁。
+cmd_board() {
+  local url="" now
+  if [ "${1:-}" = "--set" ]; then
+    [ $# -eq 2 ] || die 1 "用法：sm.sh board [--set <https 網址>]"
+    case "$2" in https://*) ;; *) die 1 "網址要用 https:// 開頭：$2" ;; esac
+    state_dirs
+    printf '%s\n' "$2" > "$STATE_DIR/worklog-url"
+    return 0
+  fi
+  [ $# -eq 0 ] || die 1 "用法：sm.sh board [--set <https 網址>]"
+  [ -s "$STATE_DIR/worklog-url" ] || return 0
+  url=$(head -n 1 "$STATE_DIR/worklog-url")
+  now=$(now_iso)
+  cmd_list --json | jq -s -c --arg url "$url" --arg now "$now" '
+    def chip($text): {label: $text} + (if .worklog then {url: .worklog} else {} end);
+    def named: .name + (if .task then "：" + .task else "" end);
+    (map(select(.state == "running"))) as $run | (map(select(.state == "lost"))) as $lost
+    | (map(select(.state == "archived")) | sort_by(.wake.at // "9999", .name)) as $arc
+    | ($arc | map(select(.wake.at)) | first) as $next
+    | ("執行中 \($run | length)，沒有正常結束 \($lost | length)，已 archive \($arc | length)"
+       + (if $next then "。下一個喚醒：\($next.name) \($next.wake.at)" else "" end)) as $sum
+    | {slug: $url, ops: [
+        {op: "set", path: "items/sessions-running", data: {area: "sessions", title: "執行中的 session", status: "active", updatedAt: $now,
+          statusText: "執行中 \($run | length)，沒有正常結束 \($lost | length)",
+          links: (($lost | map(chip("沒有正常結束：" + named))) + ($run | map(chip(named))))}},
+        {op: "set", path: "items/sessions-archived", data: {area: "sessions", title: "已 archive 的 session", status: "active", updatedAt: $now,
+          statusText: "共 \($arc | length)，其中 \($arc | map(select(.wake.at)) | length) 個排了喚醒",
+          links: ($arc | map(chip((if .wake.at then .wake.at + " 叫醒：" else "" end) + named)))}},
+        {op: "update", path: "meta/session", data: {focus: $sum, updatedAt: $now}}]}'
+}
+
+# record <event> <name> [選項]：manager 寫入 spawn、resume、cwd 以外的事件。
 #   archive-request --req <id>
 #   archive [--handoff <檔>] [--req <id>] [--wake <UTC ISO>] [--wake-reason <文字>] [--check]
 #     --check：只檢查交接與 req，不寫入、不管 process 在不在（stop 之前先跑）
@@ -567,10 +717,10 @@ cmd_spawn() {
   printf '%s\n' "$j"
 }
 
-# stop <name>：結束 process 與 manager 開的 tmux session。不寫事件：archive、close 由 record 記。
+# stop <name>：結束 process 與 manager 開的 tmux session。archive、close 由 record 記，這裡只在子 session 換過 worktree 時補記 cwd。
 cmd_stop() {
   [ $# -eq 1 ] || die 1 "用法：sm.sh stop <name>"
-  local name="$1" st id j pid i=0
+  local name="$1" st id j pid i=0 did=""
   valid_name "$name" || die 1 "名稱格式錯誤：${name}"
   st=$(state_of "$name")
   id=$(printf '%s' "$st" | jq -r '.sessionId // empty')
@@ -583,9 +733,15 @@ cmd_stop() {
   if tmux has-session -t "=$name" 2>/dev/null; then
     if tmux display-message -p -t "=$name:" '#{pane_start_command}' 2>/dev/null | grep -qF "$STATE_DIR/launch/$name.sh"; then
       tmux kill-session -t "=$name"
+      did=1
     else
       echo "sm: tmux session ${name} 不是 manager 開的，保留著" >&2
     fi
+  fi
+  if [ "$st" = "null" ]; then
+    [ -n "$did" ] || die 12 "sessions.jsonl 裡沒有 ${name}，也沒有 manager 開的同名 tmux session，什麼都沒停"
+  else
+    note_worktree "$name" "$st"
   fi
   echo "stopped"
 }
@@ -657,6 +813,8 @@ case "$sub" in
   stop) cmd_stop "$@" ;;
   resume) cmd_resume "$@" ;;
   rmwt) cmd_rmwt "$@" ;;
+  sweep) cmd_sweep "$@" ;;
+  board) cmd_board "$@" ;;
   record) cmd_record "$@" ;;
   state) cmd_state "$@" ;;
   list) cmd_list "$@" ;;
@@ -664,5 +822,5 @@ case "$sub" in
   import) cmd_import "$@" ;;
   convert-orchestrator) cmd_convert_orchestrator "$@" ;;
   child-cmd) cmd_child_cmd ;;
-  *) die 1 "用法：sm.sh {uuid|trust|byname|spawn|stop|resume|rmwt|record|state|list|wakes|import|convert-orchestrator|child-cmd} ..." ;;
+  *) die 1 "用法：sm.sh {uuid|trust|byname|spawn|stop|resume|rmwt|sweep|board|record|state|list|wakes|import|convert-orchestrator|child-cmd} ..." ;;
 esac

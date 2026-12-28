@@ -17,7 +17,8 @@ description: 由 session-manager 開出的子 session 的協定：開工、resum
 
 **start**：
 1. 照〈工作紀錄〉開一頁工作紀錄。
-2. 開始做任務。
+2. 照〈worktree〉確認自己在哪裡工作。
+3. 開始做任務。
 
 **resume**：prompt 第二行起是 manager 寫的交接：
 ```
@@ -33,6 +34,18 @@ worklog：<網址>｜沒有
    1. 逐項重新啟動「要重啟的背景工作」，照每項 `：` 後面的指示做。
    2. 從「下一步」接著做。
 3. 寫「交接：沒有」時（process 沒有經過 archive 就結束了）：讀 worklog 與 `git status`，用三行以內告訴使用者現況與你判斷的下一步，等使用者指示。
+
+## worktree
+
+用 `pwd` 判斷。路徑裡有 `/.claude/worktrees/`：已經在自己的 worktree，直接工作，略過本節。不是 git repo：也略過本節。
+
+其他情況表示你在**主 repo**，它由所有 session 共用：
+- **主 repo 當成唯讀**，只用來讀檔、搜尋、跑不會改檔的指令。
+- **第一次要改動 repo 之前，先進 worktree**：用 `ToolSearch select:EnterWorktree` 載入後呼叫 `EnterWorktree`，`name` 用 `<name>`。這是使用者對 worktree 的明確指示，不用再問。改動包括：編輯或新增檔案、切換分支、commit、安裝套件、會產生檔案的 build 或測試。
+- 之後都在這個 worktree 工作，不用 `ExitWorktree`。manager 在 close 時會清掉它。
+- **主 repo 的檔案可能是舊的**。讀程式碼前先 `git fetch`，再用 `git rev-list --count HEAD..origin/HEAD` 看落後幾個 commit。不是 0 時，用 `git show origin/HEAD:<路徑>`、`git grep <字串> origin/HEAD` 讀最新版；要讀很多檔案時，直接進 worktree。不要在主 repo `git pull`。
+
+任務說明寫「常駐主 repo，不進 worktree」時，照任務說明在主 repo 工作，本節不適用。
 
 ## 工作紀錄
 
@@ -66,7 +79,7 @@ wake：<UTC ISO>
 任務完成、之後不會再回來（PR 已 merge、討論已有結論）時，可以建議使用者 close 這個 session。使用者同意後：
 1. 用 `TaskStop`、`CronDelete` 停掉所有背景工作。
 2. 有 worklog 時，把最後的進度寫進去：做完的 `item` 改成 `done`，`meta/session.focus` 寫「已完成：<一句話>」。
-3. 確認 worktree 裡要留的東西都已 commit 並 push。manager 只在 worktree 乾淨、分支已 merge 時刪除 worktree，其他情況會問使用者。
+3. 有 worktree 時，確認裡面要留的東西都已 commit 並 push。manager 只在 worktree 乾淨、分支已 merge 時刪除 worktree，其他情況會問使用者。已 merge 的分支與 subagent 的 worktree 由 manager 清，你不用處理。
 4. 用一行告訴使用者：「已請 manager close 這個 session，它接著會結束這個 process。」
 5. 最後一個動作：用 `SendMessage` 送給 `<manager 名稱>`：
    ```

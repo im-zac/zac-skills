@@ -5,12 +5,12 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 SM="$ROOT/skills/session-manager/scripts/sm.sh"
 TMP=$(cd "$(mktemp -d)" && pwd -P)
-export SM_SESSIONS_DIR="$TMP/sessions" SM_STATE_DIR="$TMP/state" SM_CLAUDE_JSON="$TMP/claude.json"
+export SM_SESSIONS_DIR="$TMP/sessions" SM_STATE_DIR="$TMP/state" SM_CLAUDE_JSON="$TMP/claude.json" SM_PROJECTS_DIR="$TMP/projects"
 export SM_CLAUDE_BIN="$ROOT/tests/fake-claude.sh" FAKE_LOG_DIR="$TMP/log" SM_WAIT_SECS=5
 export SM_PASS_ENV="SM_SESSIONS_DIR FAKE_LOG_DIR FAKE_EXIT"
 unset SM_NODE_BIN SM_UNSET_ENV SM_GH_BIN SM_NOW SM_MANAGER_NAME
 JSONL="$SM_STATE_DIR/sessions.jsonl"
-mkdir -p "$SM_SESSIONS_DIR" "$FAKE_LOG_DIR"
+mkdir -p "$SM_SESSIONS_DIR" "$FAKE_LOG_DIR" "$SM_PROJECTS_DIR"
 echo '{"projects":{}}' > "$SM_CLAUDE_JSON"
 
 REPO="$TMP/repo"; mkdir -p "$REPO"
@@ -105,7 +105,32 @@ t "stop 會關掉沒寫進 sessions.jsonl 的 manager tmux session" code 1 tmux 
 tmux new-session -d -s sm-t-foreign
 "$SM" stop sm-t-foreign >/dev/null 2>&1
 t "stop 不關使用者自己開的同名 tmux session" tmux has-session -t "=sm-t-foreign"
+t "沒有紀錄、tmux 也不是 manager 開的，stop 回 12" code 12 "$SM" stop sm-t-foreign
 tmux kill-session -t "=sm-t-foreign"
+t "stop 沒有紀錄的名稱回 12，不印 stopped" [ "$("$SM" stop sm-t-nobody 2>/dev/null; echo "rc=$?")" = "rc=12" ]
+
+# --- stop 記下子 session 後來自己進的 worktree ---
+wtstate() { # <sessionId> <worktree 路徑，空字串表示已離開>
+  mkdir -p "$SM_PROJECTS_DIR/p"
+  jq -n -c --arg id "$1" --arg w "$2" '{type: "worktree-state", worktreeSession: (if $w == "" then null else {worktreePath: $w} end), sessionId: $id}' >> "$SM_PROJECTS_DIR/p/$1.jsonl"
+}
+NW_ID=$(st sm-t-nw .sessionId)
+NWT="$REPO/.claude/worktrees/sm-t-nw"
+mkdir -p "$NWT" "$TMP/other/.claude/worktrees/x"
+wtstate "$NW_ID" "$TMP/other/.claude/worktrees/x"
+"$SM" stop sm-t-nw >/dev/null
+t "別的 repo 的 worktree 不記" [ "$(st sm-t-nw .cwd)" = "$REPO" ]
+wtstate "$NW_ID" "$NWT"
+"$SM" stop sm-t-nw >/dev/null
+t "stop 後 cwd 改成自己進的 worktree（process 已不在也讀得到）" [ "$(st sm-t-nw .cwd)" = "$NWT" ]
+t "記 cwd 不影響 state、sessionId、repo" [ "$(st sm-t-nw '[.state, .sessionId, .repo] | join("|")')" = "lost|$NW_ID|$REPO" ]
+n=$(lines)
+"$SM" stop sm-t-nw >/dev/null
+t "cwd 沒變時不重複寫事件" [ "$(lines)" = "$n" ]
+wtstate "$NW_ID" ""
+"$SM" stop sm-t-nw >/dev/null
+t "離開 worktree 後仍保留最後一個 worktree，close 時才清得到" [ "$(st sm-t-nw .cwd)" = "$NWT" ]
+rm -rf "$NWT"
 
 # --- lost 的 session 可以 resume（沒有交接） ---
 t "lost 的 resume prompt 說沒有交接" [ "$("$SM" resume sm-t-a --prompt-only | grep -c '交接：沒有')" = 1 ]
@@ -315,6 +340,81 @@ t "有活著的 session 時 --force 也回 9" code 9 "$SM" rmwt "$WT5" --force
 rm -f "$SM_SESSIONS_DIR/3.json"
 t "不在 .claude/worktrees 底下時回 1" code 1 "$SM" rmwt "$PLAIN"
 t "目錄不存在時回 5" code 5 "$SM" rmwt "$REPO/.claude/worktrees/nope"
+
+mkwt sm-t-w6
+jq -n -c --arg c "$REPO/.claude/worktrees/sm-t-w6" '{at: "2026-12-01T00:00:00Z", event: "archive", name: "sm-t-shared", sessionId: "shared-id", cwd: $c}' > "$TMP/shared.jsonl"
+"$SM" import "$TMP/shared.jsonl" >/dev/null
+t "還沒 close 的 session 記著這個 worktree 時回 9" code 9 "$SM" rmwt "$REPO/.claude/worktrees/sm-t-w6"
+t "這種情況 --force 也回 9" code 9 "$SM" rmwt "$REPO/.claude/worktrees/sm-t-w6" --force
+"$SM" record close sm-t-shared >/dev/null
+t "那個 session close 後可以刪" code 0 "$SM" rmwt "$REPO/.claude/worktrees/sm-t-w6"
+
+# --- sweep：清已 merge 的分支與 subagent worktree ---
+WTS="$REPO/.claude/worktrees"
+PJ="$SM_PROJECTS_DIR/$(printf '%s' "$REPO" | sed 's/[^a-zA-Z0-9]/-/g')"
+oid() { git -C "$REPO" rev-parse "$1"; }
+has() { git -C "$REPO" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
+hasnt() { ! has "$1"; }
+own() { mkdir -p "$PJ/$1/subagents"; touch "$PJ/$1/subagents/$2.jsonl"; } # <sessionId> <agent 名稱>
+mkbr() { git -C "$REPO" branch -q "$1" "$(git -C "$REPO" -c user.email=t@t -c user.name=t commit-tree -p HEAD -m "$1" 'HEAD^{tree}')"; }
+for b in br-merged br-open br-base worktree-open; do mkbr "$b"; done
+for b in worktree-empty my-empty; do git -C "$REPO" branch -q --no-track "$b" origin/HEAD; done
+mkwt sm-t-inuse
+for a in agent-ok agent-dirty agent-open agent-live agent-orphan; do mkwt "$a"; gc "$WTS/$a" "$a"; done
+touch "$WTS/agent-dirty/x.txt"
+own dead-owner agent-ok; own dead-owner agent-dirty; own dead-owner agent-open; own live-owner agent-live
+jq -n --argjson pid $$ --arg ps "$ps_start" '{pid: $pid, procStart: $ps, sessionId: "live-owner", name: "sm-t-lo", cwd: "/"}' > "$SM_SESSIONS_DIR/4.json"
+ghrow() { local b; for b in "$@"; do echo "$(oid "$b") br-base"; done; }
+export FAKE_GH_OUT="$(ghrow br-merged br-base worktree-agent-ok worktree-agent-dirty worktree-agent-live worktree-agent-orphan)"
+out=$("$SM" sweep "$REPO" 2>"$TMP/sweep.err")
+t "sweep 預設只列出，不刪" [ -d "$WTS/agent-ok" ] && has br-merged
+t "sweep 列出已 merge 的分支與 worktree" [ "$(printf '%s\n' "$out" | cut -f1-2 | sort | uniq -c | awk '{print $1, $2, $3}' | tr '\n' ' ')" = "2 would-remove branch 1 would-remove worktree " ]
+t "sweep 說明保留的原因" [ "$(grep -c -e '有未 commit' -e '還在執行' -e '查不到' "$TMP/sweep.err")" = 3 ]
+t "gh 失敗時回 13，不刪" env SM_GH_BIN=/usr/bin/false bash -c '"$0" sweep "$1" --apply >/dev/null 2>&1; [ $? -eq 13 ]' "$SM" "$REPO"
+t "gh 失敗時分支還在" has br-merged
+out=$("$SM" sweep "$REPO" --apply 2>/dev/null)
+t "--apply 刪掉已 merge 的分支" hasnt br-merged
+t "--apply 刪掉 agent worktree 與它的分支" [ ! -d "$WTS/agent-ok" ] && hasnt worktree-agent-ok
+t "--apply 印出 commit，可以救回" [ "$(printf '%s\n' "$out" | awk -F'\t' '$2 == "branch" && $3 == "br-merged" {print length($4)}')" = 40 ]
+t "沒 merge 的分支保留" has br-open
+t "沒有多出 commit 的 worktree-* 分支也刪" hasnt worktree-empty
+t "有未 merge commit 的 worktree-* 分支保留" has worktree-open
+t "沒有多出 commit、但不是 worktree-* 的分支保留" has my-empty
+t "還有 worktree 在用的 worktree-* 分支保留" has worktree-sm-t-inuse
+t "當過 PR base 的分支保留" has br-base
+t "有未 commit 檔案的 agent worktree 保留" [ -d "$WTS/agent-dirty" ]
+t "沒 merge 的 agent worktree 保留" [ -d "$WTS/agent-open" ]
+t "開它的 session 還在執行時保留" [ -d "$WTS/agent-live" ]
+t "查不到是誰開的保留" [ -d "$WTS/agent-orphan" ]
+rm -f "$SM_SESSIONS_DIR/4.json"
+
+# sweep --session：只清這個 session 留下的
+mkwt sm-t-sw
+git -C "$WTS/sm-t-sw" checkout -q -b sw-visited; gc "$WTS/sm-t-sw" v; git -C "$WTS/sm-t-sw" checkout -q worktree-sm-t-sw
+mkbr sw-other
+mkwt agent-mine; gc "$WTS/agent-mine" m; own sw-id agent-mine
+mkwt agent-theirs; gc "$WTS/agent-theirs" o; own else-id agent-theirs
+jq -n -c --arg c "$WTS/sm-t-sw" --arg r "$REPO" '{event: "archive", name: "sm-t-sw", sessionId: "sw-id", cwd: $c, repo: $r}' > "$TMP/sw.jsonl"
+"$SM" import "$TMP/sw.jsonl" >/dev/null
+export FAKE_GH_OUT="$(ghrow sw-visited sw-other worktree-agent-mine worktree-agent-theirs)"
+"$SM" sweep --session sm-t-sw --apply >/dev/null 2>&1
+t "--session 刪這個 session 切過的分支" hasnt sw-visited
+t "--session 刪這個 session 的 agent worktree" [ ! -d "$WTS/agent-mine" ]
+t "--session 不動別的分支" has sw-other
+t "--session 不動別的 session 的 agent worktree" [ -d "$WTS/agent-theirs" ]
+t "--session 名稱不存在時回 12" code 12 "$SM" sweep --session sm-t-nope
+t "sweep 沒給 repo 時回 1" code 1 "$SM" sweep
+unset FAKE_GH_OUT
+
+# --- board：manager worklog 的內容 ---
+t "沒設定 worklog 時 board 沒有輸出" [ -z "$("$SM" board)" ]
+t "board --set 只收 https" code 1 "$SM" board --set foo
+"$SM" board --set https://claude.ai/artifact/mgr
+bd=$("$SM" board)
+t "board 帶網址與三個 op" [ "$(printf '%s' "$bd" | jq -r '[.slug, (.ops | length)] | join("|")')" = "https://claude.ai/artifact/mgr|3" ]
+t "board 列出 archived 與喚醒時間" [ "$(printf '%s' "$bd" | jq -r '.ops[] | select(.path == "items/sessions-archived") | .data.links[].label' | grep -c 'sm-t-sw')" = 1 ]
+t "board 不列 closed" [ "$(printf '%s' "$bd" | grep -c sm-t-shared)" = 0 ]
+t "board 的 status 是頁面認得的值" [ "$(printf '%s' "$bd" | jq -r '[.ops[].data.status // empty] | unique | join(",")')" = "active" ]
 
 # --- 結果 ---
 echo "$pass passed, $fail failed"
