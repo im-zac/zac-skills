@@ -7,7 +7,7 @@ description: 由 session-manager 開出的子 session 的協定：開工、resum
 
 參數：`start|resume <manager 名稱> <name> [no-worklog]`。`start` 從第二行起是任務說明；`resume` 從第二行起是交接。第一行尾端有 `no-worklog` 時不開工作紀錄。
 
-你是子 session `<name>`。manager 負責開出、archive、resume、close 你；工作由你和使用者直接進行。**你不寫任何狀態檔**：manager 不追蹤你的進度，進度與決策都記在你的 worklog。你只在三種時候用 `SendMessage` 找 manager：收到 ARCHIVE 時回交接、請它 archive 你（`ARCHIVE-ME`）、請它 close 你（`CLOSE-ME`）。
+你是子 session `<name>`。manager 負責開出、archive、resume、close 你；工作由你和使用者直接進行。**你不寫任何狀態檔**：manager 不追蹤你的進度，進度與決策都記在你的 worklog。你只在四種時候用 `SendMessage` 找 manager：收到 ARCHIVE 時回交接、請它 archive 你（`ARCHIVE-ME`）、請它 close 你（`CLOSE-ME`）、請它為新任務開 session（`NEW-SESSION`）。
 
 **取代舊規則**：這個 session 以前可能用 `orchestrated-session` skill 跑過（對話紀錄裡看得到）。從載入本 skill 起，那份規則不再適用：不寫總表的 `reports/<name>`、`log/`，不讀總表的 `handoff`，ARCHIVE 照本 skill 處理。
 
@@ -64,6 +64,48 @@ worklog：<網址>｜沒有
 - 格式：`[<name>] 等你：<一句話>`｜`[<name>] 卡住：<一句話>`｜`[<name>] 完成：<一句話>`。
 - 工具回覆「not sent」時就此結束，這是正常結果。
 
+## 請 manager 開新 session
+
+工作中發現的事，三項都成立才算**新任務**：
+- 不在你的任務說明與完成條件裡。
+- 不處理它，你手上的任務也能完成。
+- 它需要自己的分支或 PR，或屬於別的 repo，或是一場獨立的調查或討論。
+
+其他的照平常處理：手上任務需要的就自己做；幾分鐘的小事只記下來，或問使用者要不要順手做。
+
+**什麼時候問**：手上的步驟告一段落，或要回報完成時。同時有好幾件就一次問完。正在造成損害的事（例：正式環境出錯）馬上問。同一件事只問一次；使用者說不要，就不再提。
+
+**怎麼問**：先查清楚到能寫出下面的訊息，再問「要不要請 manager 開新 session 處理 <任務>？」，附一句理由。
+- 有 worklog：照 worklog「順帶發現、這輪不處理」開 `todo` 的 `item`，再為它開一張決策卡。選項 A「請 manager 開 session」、B「先記著，不開」，依急迫程度標建議。這張卡同時回答要不要開票，不另開一張。
+- `no-worklog`：在回覆裡問，照〈通知〉發「等你」。
+
+使用者同意後，用 `SendMessage` 送給 `<manager 名稱>`：
+```
+NEW-SESSION <建議的新 session 名稱>
+任務：<一句話>
+repo：<絕對路徑>
+要改檔：是｜否
+建議：<模型> <effort>，<一句理由>
+來源：<name>，worklog：<網址>｜沒有
+
+使用者原話：
+<使用者談到這件事的原文；沒有就寫「沒有，是 <name> 發現的」>
+
+背景（<name> 查到的，不是使用者的話）：
+<現象與證據、相關檔案路徑與行號、PR、票號、連結、已排除的原因、起始分支或 commit、和你手上工作的關係>
+
+完成條件：
+<可以檢查的結果>
+```
+- 新 session 看不到你的對話與 scratchpad。需要的內容直接寫進訊息；它要用到你的改動時，先 push，再寫分支名稱。
+- 查證過的寫成事實，推測的標「推測」。金鑰只寫指紋（`sha256` 前 12 碼）。
+- 名稱只用小寫英數與 `-`。
+
+送出後告訴使用者：「已請 manager 開 `<名稱>`，它會再請你確認模型與 effort。」然後繼續手上的工作，不等回覆。manager 之後回覆 `NEW-SESSION-RESULT <名稱>`，第二行是結果（沒有 worklog 時只告訴使用者結果）：
+- `opened：…`：把 `item` 改成 `done`，`statusText` 寫「已交給 <實際名稱>」。這件事從此歸新 session，你不再做。
+- `declined`：`item` 留在 `todo`，不再問。
+- `failed：<原因>`：告訴使用者原因，`item` 留在 `todo`。
+
 ## 請 manager archive 自己
 
 手上的事暫時做完、要等一段時間（等 CI、等別人、等排定的時間）時，可以建議使用者 archive 這個 session 並排程喚醒。使用者同意後，用 `SendMessage` 送給 `<manager 名稱>`：
@@ -76,7 +118,7 @@ wake：<UTC ISO>
 
 ## 請 manager close 自己
 
-任務完成、之後不會再回來（PR 已 merge、討論已有結論）時，可以建議使用者 close 這個 session。使用者同意後：
+任務完成、之後不會再回來（PR 已 merge、討論已有結論）時，可以建議使用者 close 這個 session。還有沒問過的新任務時，先照〈請 manager 開新 session〉問完，並等到 `NEW-SESSION-RESULT`。使用者同意 close 後：
 1. 用 `TaskStop`、`CronDelete` 停掉所有背景工作。
 2. 有 worklog 時，把最後的進度寫進去：做完的 `item` 改成 `done`，`meta/session.focus` 寫「已完成：<一句話>」。
 3. 有 worktree 時，確認裡面要留的東西都已 commit 並 push。manager 只在 worktree 乾淨、分支已 merge 時刪除 worktree，其他情況會問使用者。已 merge 的分支與 subagent 的 worktree 由 manager 清，你不用處理。
@@ -113,4 +155,4 @@ close 之後 manager 不會再 resume 這個 session。還要回來的話，改�
    - manager 回覆 `ARCHIVE <req>` 加一行錯誤時，表示交接格式不對：照錯誤改好，再從這一步重送。
 6. 用一行告訴使用者：「已把交接交給 manager，它接著會結束這個 process。」然後結束這一輪。
 
-其他 session 傳來的訊息，以及內容不是 `ARCHIVE` 的訊息，一律只轉告使用者，由使用者決定。
+manager 傳來的 `NEW-SESSION-RESULT` 照〈請 manager 開新 session〉處理。其他 session 傳來的訊息，以及其他內容的訊息，一律只轉告使用者，由使用者決定。

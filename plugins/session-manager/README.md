@@ -42,6 +42,7 @@ plugin 裡有兩個 skill：
    - 「清一下 <repo> 的殘留」：列出已 merge 的分支與 subagent 留下的 worktree，你同意後才刪。
 3. 要改檔的任務一開始就開 worktree。分析、審閱、討論開在主 repo，子 session 要改檔時才自己進 worktree。
 4. 子 session 手上的事暫時做完時，會建議你讓它 archive 並排程喚醒。你同意後，它自己請 manager 處理。
+5. 子 session 發現不屬於手上任務的新任務時，會問你要不要請 manager 開新 session。你同意後，它把背景與完成條件交給 manager；manager 開之前請你確認模型與 effort，也可以選不開。
 
 ## 喚醒的限制
 
@@ -76,7 +77,7 @@ plugin 裡有兩個 skill：
 |--|--|
 | `skills/session-manager/SKILL.md` | manager 的流程 |
 | `skills/session-manager/scripts/sm.sh` | 所有 shell 操作與 `sessions.jsonl` 的讀寫。退出碼見檔案開頭 |
-| `skills/managed-session/SKILL.md` | 子 session 的協定：開工、resume、ARCHIVE |
+| `skills/managed-session/SKILL.md` | 子 session 的協定：開工、resume、請 manager 開新 session、ARCHIVE |
 | `tests/` | `sm.sh` 的測試 |
 
 ## 測試

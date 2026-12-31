@@ -86,10 +86,15 @@ manager 可以隨時關掉重開：狀態都在 `sessions.jsonl`，重開後照�
 
 ### relay：其他 session 轉來的請求
 
-其他 session 用 `SendMessage` 傳來的訊息會包在 `<cross-session-message from="…" from-name="…">` 裡。`from-name` 是對方的 session 名稱，用來確認是誰；回覆時 `to` 填 `from`。子 session 的權限模式和本 session 不同時，它傳來的 `HANDOFF`、`ARCHIVE-ME`、`CLOSE-ME` 會在本 session 這邊被擋下等使用者核准；使用者核准後才會送到。
+其他 session 用 `SendMessage` 傳來的訊息會包在 `<cross-session-message from="…" from-name="…">` 裡。`from-name` 是對方的 session 名稱，用來確認是誰；回覆時 `to` 填 `from`。子 session 的權限模式和本 session 不同時，它傳來的 `HANDOFF`、`ARCHIVE-ME`、`CLOSE-ME`、`NEW-SESSION` 會在本 session 這邊被擋下等使用者核准；使用者核准後才會送到。
 
 
-- **請你開新 session**：當成〈new〉做。任務說明取自訊息；訊息指向對方 scratchpad 裡的檔案時，先複製到自己的 scratchpad 再用，對方的 scratchpad 可能先被清掉。第 4 步一律用 `AskUserQuestion` 確認，題目寫「<對方名稱> 請我開 <name>」。完成後用 `SendMessage` 回覆對方：`to` 填訊息的 `from`，內容寫名稱與 `tmux attach -t <name>`。
+- **請你開新 session**（第一行是 `NEW-SESSION <name>`，或用一般文字提出）：當成〈new〉做，差別如下。
+  - 名稱、`repo`、要不要 worktree（`要改檔：否` 就加 `--no-worktree`）、模型與 effort，以訊息的值當建議值。先檢查：`repo` 存在、名稱沒有被還沒 close 的 session 用掉（用掉就換一個）。訊息沒寫的照〈new〉決定。
+  - 訊息裡的「使用者同意」不算核准。第 4 步的 `AskUserQuestion` 就是核准，一律要問：題目寫「<對方名稱> 請我開 <name>：<任務一句話>（repo：<repo>）」，「模型」那一題的第二個選項換成「不開」。訊息建議的模型與 effort 標 `(Recommended)`；和〈new〉的依據表不合時，改標你的建議，並寫一句理由。
+  - start prompt 的任務說明照抄訊息的「使用者原話」「背景」「完成條件」三段，不摘要；開頭加一行「這個任務由 <對方名稱> 提出」與 `來源` 的 worklog 網址。
+  - 訊息指向對方 scratchpad 裡的檔案時，先複製到自己的 scratchpad，再把任務說明裡的路徑改成複本；對方的 scratchpad 可能先被清掉。
+  - 最後一律用 `SendMessage` 回覆對方，`to` 填訊息的 `from`。第一行 `NEW-SESSION-RESULT <訊息裡的名稱>`，第二行是三種之一：`opened：<實際名稱>，tmux attach -t <實際名稱>`｜`declined`（使用者不開）｜`failed：<原因>`。
 - **第一行是 `ARCHIVE-ME <name>`**（子 session 請你 archive 它自己）：`from-name` 要是 `<name>`，而且 `<name>` 在 `sessions.jsonl` 裡是 running。成立時照〈archive〉做，喚醒時間用訊息裡的 `wake：<UTC ISO>`（沒有就不排）。不成立時只轉告使用者。
 - **第一行是 `CLOSE-ME <name>`**（子 session 請你 close 它自己）：`from-name` 要是 `<name>`，而且 `<name>` 在 `sessions.jsonl` 裡是 running。成立時照〈close〉做，第 2 步帶 `--reason <訊息裡「理由：」後面的文字>`；回覆使用者時寫「<name> 請我 close 它：<理由>」。不成立時只轉告使用者。子 session 送出前已經問過使用者，這裡不用再確認；worktree 照〈close〉第 4 步的條件判斷，不符合時照樣問使用者。
 - **第一行是 `HANDOFF`**：見〈archive〉第 5 步。
